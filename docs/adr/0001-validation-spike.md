@@ -107,3 +107,39 @@ size budget; the frame-rate and cold-start gates remain open until they
 run on the reference hardware. Per the backlog ("any failure → stack
 decision revisited"), nothing measured has failed, so Track 1 proceeds;
 the two open measurements carry into the first hardware session.
+
+## ADR-0001 addendum — CI repair: SQLDelight migration-verification baseline (S-004)
+
+**Root cause.** SQLDelight 2.4.1's `verifyMigrations` requires a schema
+snapshot file (`<version>.db`) inside the sqldelight source folder — the
+verify task compares the current `.sq` catalog against that snapshot with
+the `.sqm` chain replayed on top. The plugin registers **no task to
+generate that snapshot**, and the v0.2 schema landed without one, so
+`:core:database:verifyMainRichyRichDatabaseMigration` failed in CI run
+`50149923673` ("Verifying a migration requires a database file to be
+present"). `build` locally had never been run after the schema commit,
+which is why this surfaced in CI first.
+
+**Repair (no verification disabled, no failure masked).**
+- Added `:core:database:generateSchemaSnapshot` — a JavaExec task that
+  writes the snapshot from SQLDelight's own generated `RichyRichDatabase`
+  `Schema` object (test-source tool
+  `GenerateSchemaSnapshot.kt`), so the baseline is by construction exactly
+  what SQLDelight derives from the `.sq` sources.
+- Generated and committed `core/database/src/main/sqldelight/1.db`
+  (v0.2 = schema version 1; `*.db` marked binary in `.gitattributes`).
+- Added `MigrationBaselineTest`: the committed snapshot's full
+  `sqlite_master` catalog must equal a freshly generated schema (the same
+  comparison the Gradle verify task makes), plus the version pin (1).
+- Fresh-database creation is already covered by `DatabaseSchemaTest`
+  (11 tests on a real in-memory SQLite).
+
+**Local verification before pushing:** `./gradlew build` green (107
+tasks, includes `verifyMainRichyRichDatabaseMigration`), 74 tests /
+0 failures across modules, ktlint + detekt clean, merged-manifest audit
+clean (no network permissions).
+
+**Future schema changes:** add `2.sqm` (and so on), re-run
+`:core:database:generateSchemaSnapshot`, commit the new `2.db` with the
+migration — the verify task then proves the chain reproduces the current
+schema (gap-checked, catalog-diffed).

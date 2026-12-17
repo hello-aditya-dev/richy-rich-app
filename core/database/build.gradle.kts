@@ -44,4 +44,30 @@ tasks.test {
     testLogging {
         events("failed")
     }
+    // MigrationBaselineTest compares the committed <version>.db baseline
+    // against a freshly generated schema.
+    systemProperty(
+        "rr.schema.baseline",
+        layout.projectDirectory
+            .file("src/main/sqldelight/1.db")
+            .asFile.absolutePath,
+    )
+}
+
+// SQLDelight 2.4.1 registers no schema-snapshot generator, but
+// verifyMigrations requires a committed `<version>.db` baseline in the
+// sqldelight source folder. This task produces it from SQLDelight's own
+// generated Schema object — run it whenever the schema advances and commit
+// the result together with the new `.sqm` migration.
+tasks.register<JavaExec>("generateSchemaSnapshot") {
+    group = "sqldelight"
+    description = "Writes the current schema as <version>.db into src/main/sqldelight (the verifyMigrations baseline)."
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.helloadityadev.richyrich.core.database.GenerateSchemaSnapshotKt")
+    args(
+        layout.projectDirectory
+            .dir("src/main/sqldelight")
+            .asFile.absolutePath,
+    )
+    dependsOn(tasks.named("compileTestKotlin"))
 }
