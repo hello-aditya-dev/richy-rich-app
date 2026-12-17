@@ -29,3 +29,4 @@ rootProject.name = "richy-rich-app"
 include(":app")
 include(":core:domain")
 include(":core:database")
+include(":core:designsystem")
