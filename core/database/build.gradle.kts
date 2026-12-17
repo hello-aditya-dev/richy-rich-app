@@ -33,6 +33,7 @@ sqldelight {
 }
 
 dependencies {
+    implementation(project(":core:domain"))
     implementation(libs.sqldelight.runtime)
 
     testImplementation(libs.kotlin.test.junit)

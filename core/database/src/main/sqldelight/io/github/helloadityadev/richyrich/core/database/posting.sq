@@ -51,3 +51,38 @@ FROM v_posted_posting WHERE account_id = ?;
 
 countPostings:
 SELECT COUNT(*) FROM posting;
+
+-- The ledger projection: every posting in the correct local-date order
+-- (date, then insertion id, then line order — the documented tie-break).
+postingsLedger:
+SELECT t.date_local AS date_local, t.guid AS txn_guid, t.txn_type AS txn_type, t.id AS txn_db_id,
+       p.account_id AS account_id, p.side AS side, p.amount_minor AS amount_minor,
+       p.currency_code AS currency_code, p.amount_base_minor AS amount_base_minor
+FROM posting p JOIN txn t ON t.id = p.txn_id
+WHERE t.status = 'posted'
+ORDER BY t.date_local, t.id, p.sort_order, p.id;
+
+-- Account totals in one pass (debit/credit sums; the debit-normal sign is
+-- applied by the repository, which knows the account type). Inner joins
+-- only — SQLDelight's LEFT-JOIN nullability widens the sums to Double,
+-- which money must never be; zero-activity accounts are merged in Kotlin.
+accountTotals:
+SELECT a.id AS account_id, a.name AS name, a.type AS type, a.currency_code AS currency_code,
+       COALESCE(SUM(CASE WHEN p.side = 'debit'  THEN p.amount_base_minor ELSE 0 END), 0) AS debit_sum,
+       COALESCE(SUM(CASE WHEN p.side = 'credit' THEN p.amount_base_minor ELSE 0 END), 0) AS credit_sum
+FROM posting p
+JOIN txn t ON t.id = p.txn_id
+JOIN account a ON a.id = p.account_id
+WHERE t.status = 'posted'
+GROUP BY a.id, a.name, a.type, a.currency_code;
+
+-- Period flow by account class (income = credits − debits, expense the mirror).
+postingFlowBetween:
+SELECT a.type AS type,
+       COALESCE(SUM(CASE WHEN p.side = 'debit'  THEN p.amount_base_minor ELSE 0 END), 0) AS debit_sum,
+       COALESCE(SUM(CASE WHEN p.side = 'credit' THEN p.amount_base_minor ELSE 0 END), 0) AS credit_sum
+FROM posting p
+JOIN txn t ON t.id = p.txn_id
+JOIN account a ON a.id = p.account_id
+WHERE t.status = 'posted' AND t.date_local >= ? AND t.date_local <= ?
+GROUP BY a.type;
