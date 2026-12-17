@@ -1,0 +1,10 @@
+CREATE TABLE payee (
+  id   INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE
+);
+
+insertPayee:
+INSERT INTO payee(name) VALUES (?);
+
+selectPayeeByName:
+SELECT * FROM payee WHERE name = ?;

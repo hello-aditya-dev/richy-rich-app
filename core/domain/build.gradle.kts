@@ -8,6 +8,16 @@ plugins {
 
 kotlin {
     jvmToolchain(21)
+    // Java 17 bytecode: dexable by every modern D8, so the pure domain jar
+    // stays consumable by the Android app from the first integration.
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
 }
 
 dependencies {

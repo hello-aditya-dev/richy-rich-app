@@ -1,0 +1,17 @@
+-- Currencies: exponent = minor units per major unit (ISO 4217).
+-- DATABASE_SCHEMA.md v0.2, table `currency`.
+CREATE TABLE currency (
+  code     TEXT PRIMARY KEY,
+  exponent INTEGER NOT NULL CHECK (exponent IN (0, 2, 3)),
+  symbol   TEXT NOT NULL,
+  name     TEXT NOT NULL
+);
+
+insertCurrency:
+INSERT INTO currency(code, exponent, symbol, name) VALUES (?, ?, ?, ?);
+
+selectCurrency:
+SELECT * FROM currency WHERE code = ?;
+
+selectAllCurrencies:
+SELECT * FROM currency;

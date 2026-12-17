@@ -1,0 +1,49 @@
+-- Transaction header. Immutable once posted; edits = reversal + repost
+-- (E9/E10/E32). status: 'draft'|'pending' rows carry NO postings; only
+-- 'posted' rows do. 'voided'/'corrected' are DERIVED display states.
+CREATE TABLE txn (
+  id                INTEGER PRIMARY KEY,
+  guid              TEXT NOT NULL UNIQUE,
+  idempotency_key   TEXT UNIQUE,
+  date_local        TEXT NOT NULL,
+  status            TEXT NOT NULL CHECK (status IN ('draft','pending','posted')),
+  txn_type          TEXT NOT NULL CHECK (txn_type IN
+                      ('income','expense','transfer','adjustment','refund','reversal')),
+  payee_id          INTEGER REFERENCES payee(id),
+  note              TEXT,
+  payload_json      TEXT,
+  void_reason       TEXT,
+  reverses_txn_id   INTEGER UNIQUE REFERENCES txn(id),
+  refund_of_txn_id  INTEGER REFERENCES txn(id),
+  supersedes_txn_id INTEGER REFERENCES txn(id),
+  created_at        INTEGER NOT NULL,
+  posted_at         INTEGER,
+  updated_at        INTEGER NOT NULL
+);
+
+insertTxn:
+INSERT INTO txn(guid, idempotency_key, date_local, status, txn_type, payee_id, note, payload_json, void_reason, reverses_txn_id, refund_of_txn_id, supersedes_txn_id, created_at, posted_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectTxnById:
+SELECT * FROM txn WHERE id = ?;
+
+selectTxnByGuid:
+SELECT * FROM txn WHERE guid = ?;
+
+selectTxnByIdempotencyKey:
+SELECT * FROM txn WHERE idempotency_key = ?;
+
+-- one reversal per entry, EVER — the UNIQUE constraint is the database-side
+-- guarantee (INV-9); this query is the friendly pre-check.
+selectReversalOf:
+SELECT * FROM txn WHERE reverses_txn_id = ?;
+
+selectSuperseding:
+SELECT * FROM txn WHERE supersedes_txn_id = ?;
+
+selectTxnsBetween:
+SELECT * FROM txn WHERE date_local >= ? AND date_local <= ? AND status = 'posted' ORDER BY date_local, id;
+
+countTxns:
+SELECT COUNT(*) FROM txn;

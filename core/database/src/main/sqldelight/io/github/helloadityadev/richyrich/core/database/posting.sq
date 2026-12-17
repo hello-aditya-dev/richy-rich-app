@@ -1,0 +1,53 @@
+-- Postings: one journal line; amounts positive; side says debit/credit.
+-- IMMUTABLE: no UPDATE or DELETE path exists (INV-7); triggers below raise
+-- on any attempted mutation as defence in depth.
+CREATE TABLE posting (
+  id                 INTEGER PRIMARY KEY,
+  txn_id             INTEGER NOT NULL REFERENCES txn(id),
+  account_id         INTEGER NOT NULL REFERENCES account(id),
+  side               TEXT NOT NULL CHECK (side IN ('debit','credit')),
+  amount_minor       INTEGER NOT NULL CHECK (amount_minor > 0),
+  currency_code      TEXT NOT NULL REFERENCES currency(code),
+  amount_base_minor  INTEGER NOT NULL CHECK (amount_base_minor > 0),
+  fx_rate            TEXT,
+  rate_as_of         INTEGER,
+  sort_order         INTEGER NOT NULL DEFAULT 0
+);
+
+-- Balance of any account = SUM over ALL postings (never filtered by status
+-- or type — postings exist only for committed entries, so this is the whole
+-- truth by construction: INV-6, harness P11).
+CREATE VIEW v_posted_posting AS
+  SELECT p.* FROM posting p JOIN txn t ON t.id = p.txn_id WHERE t.status = 'posted';
+
+CREATE INDEX idx_posting_txn     ON posting(txn_id);
+CREATE INDEX idx_posting_account ON posting(account_id);
+
+-- INV-7, database-side: a committed posting row is never mutated or deleted.
+CREATE TRIGGER posting_immutable_update BEFORE UPDATE ON posting
+BEGIN
+  SELECT RAISE(ABORT, 'posting rows are immutable (INV-7)');
+END;
+
+CREATE TRIGGER posting_immutable_delete BEFORE DELETE ON posting
+BEGIN
+  SELECT RAISE(ABORT, 'posting rows are immutable (INV-7)');
+END;
+
+insertPosting:
+INSERT INTO posting(txn_id, account_id, side, amount_minor, currency_code, amount_base_minor, fx_rate, rate_as_of, sort_order)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectPostingsForTxn:
+SELECT * FROM posting WHERE txn_id = ? ORDER BY sort_order, id;
+
+-- Derived account balance components (debit-normal sign applied in the
+-- repository, which knows the account type).
+debitCreditSumsForAccount:
+SELECT
+  COALESCE(SUM(CASE WHEN side = 'debit'  THEN amount_base_minor ELSE 0 END), 0) AS debit_sum,
+  COALESCE(SUM(CASE WHEN side = 'credit' THEN amount_base_minor ELSE 0 END), 0) AS credit_sum
+FROM v_posted_posting WHERE account_id = ?;
+
+countPostings:
+SELECT COUNT(*) FROM posting;

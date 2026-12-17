@@ -1,0 +1,47 @@
+-- Recurring rules: the definition. The RUN BOOK lives in recurring_instance
+-- (v0.1 kept only next_run_at on the rule — crash-unsafe, finding F-005).
+CREATE TABLE recurring_rule (
+  id            INTEGER PRIMARY KEY,
+  frequency     TEXT NOT NULL CHECK (frequency IN ('weekly','monthly','quarterly','yearly')),
+  day_of_month  INTEGER CHECK (day_of_month BETWEEN 1 AND 31),
+  weekday       INTEGER CHECK (weekday BETWEEN 0 AND 6),
+  next_run_at   INTEGER NOT NULL,
+  auto_post     INTEGER NOT NULL DEFAULT 0,
+  template_json TEXT NOT NULL,
+  active        INTEGER NOT NULL DEFAULT 1,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+
+-- Recurring occurrences: UNIQUE(rule, date) makes materialisation
+-- exactly-once across crashes, retries and reinstalls (P10).
+CREATE TABLE recurring_instance (
+  id                   INTEGER PRIMARY KEY,
+  rule_id              INTEGER NOT NULL REFERENCES recurring_rule(id),
+  scheduled_date       TEXT NOT NULL,
+  state                TEXT NOT NULL CHECK (state IN ('pending','confirmed','skipped')),
+  override_json        TEXT,
+  materialised_txn_id  INTEGER REFERENCES txn(id),
+  created_at           INTEGER NOT NULL,
+  updated_at           INTEGER NOT NULL,
+  UNIQUE (rule_id, scheduled_date)
+);
+
+CREATE INDEX idx_instance_rule ON recurring_instance(rule_id, scheduled_date);
+
+insertRule:
+INSERT INTO recurring_rule(frequency, day_of_month, weekday, next_run_at, auto_post, template_json, active, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+insertInstance:
+INSERT INTO recurring_instance(rule_id, scheduled_date, state, override_json, materialised_txn_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?);
+
+selectInstance:
+SELECT * FROM recurring_instance WHERE rule_id = ? AND scheduled_date = ?;
+
+updateInstanceState:
+UPDATE recurring_instance SET state = ?, materialised_txn_id = ?, updated_at = ? WHERE rule_id = ? AND scheduled_date = ?;
+
+countInstancesForRule:
+SELECT COUNT(*) FROM recurring_instance WHERE rule_id = ?;

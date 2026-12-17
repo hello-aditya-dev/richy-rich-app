@@ -1,0 +1,21 @@
+-- Append-only audit trail: one row per lifecycle event, ever (finding F-003).
+CREATE TABLE txn_events (
+  id           INTEGER PRIMARY KEY,
+  txn_id       INTEGER NOT NULL REFERENCES txn(id),
+  event_type   TEXT NOT NULL CHECK (event_type IN
+                 ('created','posted','voided','reversed','corrected',
+                  'refunded','confirmed','skipped','discarded',
+                  'instance_edited','date_corrected')),
+  actor        TEXT NOT NULL CHECK (actor IN ('user','system','recurring')),
+  occurred_at  INTEGER NOT NULL,
+  payload_json TEXT NOT NULL
+);
+
+CREATE INDEX idx_events_txn ON txn_events(txn_id);
+
+insertEvent:
+INSERT INTO txn_events(txn_id, event_type, actor, occurred_at, payload_json)
+VALUES (?, ?, ?, ?, ?);
+
+selectEventsForTxn:
+SELECT * FROM txn_events WHERE txn_id = ? ORDER BY id;

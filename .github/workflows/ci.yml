@@ -56,7 +56,7 @@ jobs:
           KTLINT_SHA256=a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75
           curl -sSfL -o /tmp/ktlint "https://github.com/pinterest/ktlint/releases/download/${KTLINT_VERSION}/ktlint"
           echo "${KTLINT_SHA256}  /tmp/ktlint" | sha256sum --check
-          java -jar /tmp/ktlint "**/*.kt" "**/*.kts"
+          java -jar /tmp/ktlint "**/src/**/*.kt" "**/*.kts"
 
       - name: Run detekt (pinned, SHA-256-verified)
         run: |

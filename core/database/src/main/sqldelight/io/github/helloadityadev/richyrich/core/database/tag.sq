@@ -1,0 +1,16 @@
+CREATE TABLE tag (
+  id   INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE txn_tag (
+  txn_id INTEGER NOT NULL REFERENCES txn(id),
+  tag_id INTEGER NOT NULL REFERENCES tag(id),
+  PRIMARY KEY (txn_id, tag_id)
+);
+
+insertTag:
+INSERT INTO tag(name) VALUES (?);
+
+insertTxnTag:
+INSERT INTO txn_tag(txn_id, tag_id) VALUES (?, ?);

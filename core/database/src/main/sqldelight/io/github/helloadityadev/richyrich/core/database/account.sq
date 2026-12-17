@@ -1,0 +1,36 @@
+-- Chart of accounts: user money places AND categories are accounts (D-012).
+CREATE TABLE account (
+  id            INTEGER PRIMARY KEY,
+  name          TEXT NOT NULL,
+  type          TEXT NOT NULL CHECK (type IN ('asset','liability','income','expense','equity')),
+  subtype       TEXT,
+  currency_code TEXT NOT NULL REFERENCES currency(code),
+  parent_id     INTEGER REFERENCES account(id),
+  icon          TEXT,
+  color         TEXT,
+  sort_order    INTEGER NOT NULL DEFAULT 0,
+  archived_at   INTEGER,
+  closed_at     INTEGER,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+-- Domain rule: names starting 'FX:' are reserved for system FX accounts.
+
+insertAccount:
+INSERT INTO account(name, type, subtype, currency_code, parent_id, icon, color, sort_order, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectAccountById:
+SELECT * FROM account WHERE id = ?;
+
+selectAccountByName:
+SELECT * FROM account WHERE name = ?;
+
+selectAllAccounts:
+SELECT * FROM account ORDER BY sort_order, name;
+
+countAccounts:
+SELECT COUNT(*) FROM account;
+
+lastInsertRowId:
+SELECT last_insert_rowid();

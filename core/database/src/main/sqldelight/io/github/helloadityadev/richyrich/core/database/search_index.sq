@@ -1,0 +1,11 @@
+-- FTS over user text for search (SRC-01). Contentless: rows are maintained
+-- by the repository layer on post; rebuilt on migration. Population
+-- strategy + queries arrive with Track 3.7 (global search).
+CREATE VIRTUAL TABLE search_index USING fts5(
+  txn_id,
+  note,
+  payee,
+  category,
+  tag,
+  content=''
+);

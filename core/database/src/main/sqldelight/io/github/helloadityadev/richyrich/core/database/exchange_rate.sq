@@ -1,0 +1,28 @@
+-- Rate register: snapshot provenance for every conversion used.
+CREATE TABLE exchange_rate (
+  from_currency TEXT NOT NULL REFERENCES currency(code),
+  to_currency   TEXT NOT NULL REFERENCES currency(code),
+  rate          TEXT NOT NULL,
+  as_of         INTEGER NOT NULL,
+  source        TEXT NOT NULL CHECK (source IN ('manual','imported','api')),
+  PRIMARY KEY (from_currency, to_currency, as_of)
+);
+
+insertRate:
+INSERT INTO exchange_rate(from_currency, to_currency, rate, as_of, source)
+VALUES (?, ?, ?, ?, ?);
+
+latestRate:
+SELECT * FROM exchange_rate WHERE from_currency = ? AND to_currency = ?
+ORDER BY as_of DESC LIMIT 1;
+
+CREATE TABLE schema_version (
+  version    INTEGER PRIMARY KEY,
+  applied_at INTEGER NOT NULL
+);
+
+recordSchemaVersion:
+INSERT INTO schema_version(version, applied_at) VALUES (?, ?);
+
+selectMaxSchemaVersion:
+SELECT MAX(version) FROM schema_version;
