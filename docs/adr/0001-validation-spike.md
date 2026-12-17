@@ -143,3 +143,9 @@ clean (no network permissions).
 `:core:database:generateSchemaSnapshot`, commit the new `2.db` with the
 migration — the verify task then proves the chain reproduces the current
 schema (gap-checked, catalog-diffed).
+
+**CI confirmation (S-004):** the repair landed green —
+`https://github.com/hello-aditya-dev/richy-rich-app/actions/runs/50157413378`
+(all three jobs: build+tests, ktlint+detekt, Option A audit). Subsequent
+commits `2779b12` (validation gap-closers) and `40ecdaf` (backlog 1.7+1.8,
+Gate 1) follow on the same pipeline.
