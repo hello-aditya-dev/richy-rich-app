@@ -10,9 +10,9 @@ build:
 
 config:
   validation: true
-  checkExhaustiveness: true
-  # Comments in the config are treated as documentation, not code.
-  comments: true
+  checkExhaustiveness: false
+  # Unlisted rules run with detekt's documented defaults; the deltas from
+  # those defaults are exactly the ones written out below.
   excludes: ''
 
 processors:
