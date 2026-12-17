@@ -1,0 +1,77 @@
+# detekt 1.23.8 — Richy Rich rule set.
+# CODING_STANDARDS.md: "detekt with a committed, documented rule set; CI
+# fails on violations." This file is the committed rule set. Defaults are
+# used except where documented below.
+
+build:
+  maxIssues: 0
+  excludeCorrectable: false
+  weights: {}
+
+config:
+  validation: true
+  checkExhaustiveness: true
+  # Comments in the config are treated as documentation, not code.
+  comments: true
+  excludes: ''
+
+processors:
+  active: true
+  exclude: []
+
+console-reports:
+  active: true
+  exclude: []
+
+output-reports:
+  active: true
+  exclude: []
+
+style:
+  MaxLineLength:
+    active: true
+    maxLineLength: 120
+    excludePackageStatements: true
+    excludeImportStatements: true
+    excludeCommentStatements: false
+  MagicNumber:
+    active: false # the accounting tests are arithmetic by design (E1–E33)
+  ReturnCount:
+    active: false # validation gates return early by design
+  LoopWithTooManyJumpStatements:
+    active: false
+  ThrowsCount:
+    active: false # validation gate reports all typed errors
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false # the harness catches broad failures to report them per-check
+  SwallowedException:
+    active: false # property tests deliberately absorb expected rejections
+
+naming:
+  FunctionNaming:
+    active: true
+    ignoreAnnotated: ['Test', 'ParameterizedTest']
+  TopLevelPropertyNaming:
+    active: true
+
+complexity:
+  LongMethod:
+    active: true
+    threshold: 200 # worked-example tests carry their full scenario inline
+  LongParameterList:
+    active: true
+    functionThreshold: 8
+    constructorThreshold: 8
+  TooManyFunctions:
+    active: true
+    thresholdInFiles: 30
+    thresholdInClasses: 30
+    ignoreDeprecated: false
+
+empty-blocks:
+  active: true
+
+potential-bugs:
+  active: true

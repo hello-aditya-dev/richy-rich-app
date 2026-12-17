@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build + unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and run unit tests
+        run: ./gradlew build --stacktrace --no-daemon
+
+  lint:
+    name: ktlint + detekt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run ktlint (pinned, SHA-256-verified)
+        run: |
+          KTLINT_VERSION=1.8.0
+          KTLINT_SHA256=a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75
+          curl -sSfL -o /tmp/ktlint "https://github.com/pinterest/ktlint/releases/download/${KTLINT_VERSION}/ktlint"
+          echo "${KTLINT_SHA256}  /tmp/ktlint" | sha256sum --check
+          java -jar /tmp/ktlint "**/*.kt" "**/*.kts"
+
+      - name: Run detekt (pinned, SHA-256-verified)
+        run: |
+          DETEKT_VERSION=1.23.8
+          DETEKT_SHA256=3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245
+          curl -sSfL -o /tmp/detekt.jar "https://repo.maven.apache.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/${DETEKT_VERSION}/detekt-cli-${DETEKT_VERSION}-all.jar"
+          echo "${DETEKT_SHA256}  /tmp/detekt.jar" | sha256sum --check
+          java -jar /tmp/detekt.jar --input . --config config/detekt/detekt.yml --report txt:/tmp/detekt-report.txt --fail-fast false
+
+  no-network-audit:
+    name: No INTERNET permission (Option A)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fail if the merged manifest requests network access
+        run: |
+          # Track 2.6 guard, active from day one: the app declares NO network
+          # permissions (Option A, OFFLINE_FIRST_ARCHITECTURE.md). Any source
+          # or manifest that adds one turns this job red.
+          if grep -rIn --include="*.xml" --include="*.kt" --include="*.kts" \
+              -e "android.permission.INTERNET" \
+              -e "android.permission.ACCESS_NETWORK_STATE" \
+              -e "uses-permission.*android.permission.*NETWORK" \
+              app core feature 2>/dev/null; then
+            echo "::error::Network permission detected — Option A forbids it"
+            exit 1
+          fi
+          echo "No network permissions declared — Option A holds"

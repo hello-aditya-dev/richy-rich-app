@@ -1,0 +1,37 @@
+# Gradle
+.gradle/
+build/
+!src/**/build/
+out/
+ kotlin-build-stubs/
+
+# Kotlin
+*.class
+*.log
+
+# Android / IntelliJ / Android Studio
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild
+.cxx/
+*.apk.idsig
+*.dex
+*.ap_
+*.aab
+
+# Secrets — never commit (D-003 house rules)
+*.jks
+*.keystore
+**/secrets.*
+.env
+*.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ktlint / detekt caches
+.ktlint-cache/
+detekt-report.*

@@ -1,0 +1,52 @@
+== Richy Rich accounting verification (Phase 0.1) ==
+-- Worked examples E1-E33 (docs/architecture/ACCOUNTING_ENGINE.md) --
+  PASS  E1  income ₹10,000 salary to bank
+  PASS  E2  expense ₹2,000 groceries from cash
+  PASS  E3  transfer ₹3,000 bank→cash (net-worth invariant)
+  PASS  E4  credit-card purchase ₹1,500 (net worth −1,500)
+  PASS  E5  credit-card repayment ₹1,500 (net-worth neutral)
+  PASS  E6  refund before payment
+  PASS  E7  split ₹1,000 = ₹700 + ₹300
+  PASS  E8  opening balance ₹50,000
+  PASS  E9  reversal (exact opposite; no double reversal)
+  PASS  E10 edit = void + repost (audit trail kept)
+  PASS  E11 void stays in the journal (mirror cancels)
+  PASS  E12 FX weighted-average cost ($ wallet @80/85)
+  PASS  E13 zero/negative/unbalanced/self-transfer rejected
+  PASS  E14 duplicate idempotency key
+  PASS  E15 interrupted/rejected write leaves no partial state
+  PASS  E16 partial refund ₹800 of ₹2,000
+  PASS  E17 multiple refunds capped at refundable
+  PASS  E18 refund after full card repayment (credit balance)
+  PASS  E19 credit-card cashback as income
+  PASS  E20 CC fees and interest on the card
+  PASS  E21 loan draw ₹5,00,000 (net-worth neutral)
+  PASS  E22 loan EMI split principal/interest
+  PASS  E23 extra principal repayment
+  PASS  E24 FX buy two lots, sell at gain (average cost)
+  PASS  E25 FX sell at loss (explicit loss posting)
+  PASS  E26 JPY exponent-0 purchase
+  PASS  E27 foreign-currency refund (original-rate reversal)
+  PASS  E28 cash reconciliation shortage
+  PASS  E29 cash reconciliation excess
+  PASS  E30 negative balances allowed
+  PASS  E31 account closing requires zero balance
+  PASS  E32 date change across periods = void + repost
+  PASS  E33 rounding residual posts to FX:Rounding
+  PASS  global: accounting equation + INV-1 + FX consistency
+-- Property tests (invariants over randomised journals) --
+  PASS  P01  INV-1: every entry balances (200 random events)
+  PASS  P02  transfers preserve net worth; self-transfer rejected
+  PASS  P03  CC purchase −NW / repayment neutral (50 cycles)
+  PASS  P04  reversal is the exact opposite; no double void
+  PASS  P05  refunds capped at refundable remaining
+  PASS  P06  FX average-cost reconciliation; no money lost
+  PASS  P07  idempotency keys never duplicate postings
+  PASS  P08  rejected writes leave the journal identical
+  PASS  P09  backup export/import round-trip identity
+  PASS  P10  recurring materialisation once per date
+  PASS  P11  voided pairs stay in balances and net to zero
+  PASS  P12  net worth == equity + income − expenses
+--
+RESULT: 46 passed, 0 failed (34+12 examples+properties)
+ALL CHECKS PASSED
