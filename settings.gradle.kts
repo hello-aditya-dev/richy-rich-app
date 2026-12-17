@@ -26,4 +26,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "richy-rich-app"
 
+include(":app")
 include(":core:domain")

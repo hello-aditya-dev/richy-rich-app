@@ -52,7 +52,8 @@ exceptions:
 naming:
   FunctionNaming:
     active: true
-    ignoreAnnotated: ['Test', 'ParameterizedTest']
+    # @Composable functions are PascalCase by framework convention.
+    ignoreAnnotated: ['Test', 'ParameterizedTest', 'Composable']
   TopLevelPropertyNaming:
     active: true
 

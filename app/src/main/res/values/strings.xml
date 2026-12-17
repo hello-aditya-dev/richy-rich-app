@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Richy Rich</string>
+    <string name="ledger_title">Ledger</string>
+    <string name="ledger_prototype_subtitle">Prototype · 10,000 entries</string>
+    <string name="ledger_row_amount_description">Transaction amount</string>
+    <string name="ledger_row_balance_description">Running balance</string>
+</resources>
