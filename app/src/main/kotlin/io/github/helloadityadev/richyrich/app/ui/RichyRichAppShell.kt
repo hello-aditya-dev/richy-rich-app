@@ -215,9 +215,6 @@ private fun HeroAddButton(
     modifier: Modifier = Modifier,
 ) {
     // Tap = single entry; long-press (when splits exist) = split entry.
-    val interaction =
-        androidx.compose.foundation.interaction
-            .MutableInteractionSource()
     FloatingActionButton(
         onClick = onAdd,
         modifier =
