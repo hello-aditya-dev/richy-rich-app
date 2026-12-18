@@ -102,8 +102,8 @@ fun RecurringScreen(
                                 .fillMaxWidth()
                                 .padding(RRSpacing.Lg)
                                 .semantics {
-                                    contentDescription =
-                                        "Recurring ${'$'}{rule.name}, ${'$'}{Money(rule.amountMinor, currency).format()}, due ${'$'}{date}"
+                                    val amt = Money(rule.amountMinor, currency).format()
+                                    contentDescription = "Recurring ${'$'}{rule.name}, ${'$'}{amt}, due ${'$'}{date}"
                                 },
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
