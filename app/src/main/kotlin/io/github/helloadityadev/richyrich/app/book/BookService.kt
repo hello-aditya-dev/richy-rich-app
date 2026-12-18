@@ -278,6 +278,105 @@ class BookService(
         }
     }
 
+    /**
+     * Posts an entry with an EXPLICIT idempotency key (recurring
+     * confirm-before-post): the same key replays instead of duplicating.
+     */
+    fun postEntryWithKey(
+        draft: EntryDraft,
+        idemKey: String,
+    ): Result<Txn> =
+        try {
+            val accounts = repo.accountIdsByName()
+            listOf(draft.primaryAccount, draft.secondaryAccount).forEach { a ->
+                if (accounts[a] == null) {
+                    return Result.failure(IllegalArgumentException("unknown account: $a"))
+                }
+            }
+            val lines =
+                when (draft.type) {
+                    TxnType.INCOME -> {
+                        listOf(
+                            Posting(
+                                "",
+                                draft.primaryAccount,
+                                Side.DEBIT,
+                                draft.amountMinor,
+                                draft.currency,
+                                draft.amountMinor,
+                            ),
+                            Posting(
+                                "",
+                                draft.secondaryAccount,
+                                Side.CREDIT,
+                                draft.amountMinor,
+                                draft.currency,
+                                draft.amountMinor,
+                            ),
+                        )
+                    }
+
+                    TxnType.EXPENSE -> {
+                        listOf(
+                            Posting(
+                                "",
+                                draft.secondaryAccount,
+                                Side.DEBIT,
+                                draft.amountMinor,
+                                draft.currency,
+                                draft.amountMinor,
+                            ),
+                            Posting(
+                                "",
+                                draft.primaryAccount,
+                                Side.CREDIT,
+                                draft.amountMinor,
+                                draft.currency,
+                                draft.amountMinor,
+                            ),
+                        )
+                    }
+
+                    TxnType.TRANSFER -> {
+                        listOf(
+                            Posting(
+                                "",
+                                draft.secondaryAccount,
+                                Side.DEBIT,
+                                draft.amountMinor,
+                                draft.currency,
+                                draft.amountMinor,
+                            ),
+                            Posting(
+                                "",
+                                draft.primaryAccount,
+                                Side.CREDIT,
+                                draft.amountMinor,
+                                draft.currency,
+                                draft.amountMinor,
+                            ),
+                        )
+                    }
+
+                    else -> {
+                        return Result.failure(IllegalArgumentException("unsupported: ${'$'}{draft.type}"))
+                    }
+                }
+            val txn =
+                Txn(
+                    guid = newGuid(),
+                    date = draft.date.format(dateFormatter),
+                    txnType = draft.type,
+                    idempotencyKey = idemKey,
+                    note = draft.note,
+                    postings = lines,
+                )
+            repo.post(txn, accounts)
+            Result.success(txn)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
     /** Voids an entry with a reason: a linked reversal (E9/E10), never a mutation. */
     fun voidEntry(
         txnGuid: String,

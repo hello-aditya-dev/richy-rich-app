@@ -149,6 +149,74 @@ class BookViewModel
         /** Full detail projection for one transaction (S-009 Slice 2). */
         fun txnDetail(guid: String): TxnDetail? = TxnDetailBuilder.forGuid(repo, guid)
 
+        // -- Recurring rules (S-009 Slice 4) ------------------------------------
+
+        private val recurringBook: RecurringRuleBook =
+            RecurringRuleBook(repo::setting, repo::setSetting, repo::removeSetting)
+
+        /** Stored rules (paused included — the UI shows their state). */
+        fun recurringRules(): List<RecurringRuleBook.StoredRule> = recurringBook.rules()
+
+        /** Occurrences due today or earlier for ACTIVE rules, in order. */
+        fun dueOccurrences(today: LocalDate = LocalDate.now()): List<Pair<RecurringRuleBook.StoredRule, LocalDate>> {
+            val postedKeys =
+                state.value.ledger
+                    .map { it.txnGuid }
+                    .toSet()
+            return recurringBook
+                .rules()
+                .filter { !it.paused }
+                .flatMap { r ->
+                    val rule = RecurringSchedule.Rule(r.frequency, r.interval, r.anchor, r.endDate)
+                    RecurringSchedule
+                        .occurrencesFrom(rule, LocalDate.of(1900, 1, 1))
+                        .takeWhile { it <= today }
+                        .map { r to it }
+                }
+        }
+
+        fun upsertRecurring(rule: RecurringRuleBook.StoredRule) {
+            recurringBook.upsert(rule)
+            refresh()
+        }
+
+        fun pauseRecurring(
+            name: String,
+            paused: Boolean,
+        ) {
+            recurringBook.setPaused(name, paused)
+            refresh()
+        }
+
+        /** Confirm-before-post: materialises the occurrence and posts it. */
+        fun confirmOccurrence(
+            rule: RecurringRuleBook.StoredRule,
+            occurrence: LocalDate,
+        ) {
+            val template =
+                RecurringRules.Template(
+                    rule.frequency,
+                    rule.interval,
+                    rule.anchor,
+                    rule.endDate,
+                    rule.txnType,
+                    rule.amountMinor,
+                    rule.currency,
+                    rule.primaryAccount,
+                    rule.secondaryAccount,
+                    rule.note,
+                )
+            val draft = RecurringRules.proposedEntry(template, occurrence)
+            // The deterministic key makes re-confirmations replay, not duplicate.
+            book.postEntryWithKey(draft, RecurringRules.idemKey(template, occurrence)).fold(
+                onSuccess = {
+                    _state.value = _state.value.copy(lastAction = "Occurrence posted")
+                    refresh()
+                },
+                onFailure = { e -> _state.value = _state.value.copy(lastError = e.message ?: "Could not post") },
+            )
+        }
+
         fun clearMessages() {
             _state.value = _state.value.copy(lastAction = null, lastError = null)
         }

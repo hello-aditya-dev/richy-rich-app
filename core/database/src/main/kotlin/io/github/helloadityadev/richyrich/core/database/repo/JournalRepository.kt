@@ -90,6 +90,11 @@ class JournalRepository(
         db.settingsQueries.upsertSetting(key, value, clock())
     }
 
+    /** Removes a setting entirely (archive semantics for optional keys). */
+    fun removeSetting(key: String) {
+        db.settingsQueries.deleteSetting(key)
+    }
+
     fun setting(key: String): String? = db.settingsQueries.selectSetting(key).executeAsOneOrNull()
 
     fun addAccount(

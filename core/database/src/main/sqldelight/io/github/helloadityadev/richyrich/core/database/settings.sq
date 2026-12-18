@@ -15,3 +15,6 @@ SELECT value FROM settings WHERE key = ?;
 -- Track 2.5: restore wipe.
 deleteAll:
 DELETE FROM settings;
+
+deleteSetting:
+DELETE FROM settings WHERE key = ?;

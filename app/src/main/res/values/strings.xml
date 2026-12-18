@@ -159,7 +159,23 @@
     <string name="split_remaining">Remaining to allocate: %1$s</string>
     <string name="split_fully_allocated">Fully allocated — ready to save</string>
     <string name="split_save">Save split</string>
+        <string name="insights_accounts_tab">Accounts</string>
+    <string name="insights_recurring_tab">Recurring</string>
+    <string name="recurring_title">Recurring</string>
+    <string name="recurring_empty_title">No recurring rules yet</string>
+    <string name="recurring_empty_body">Rent, salary, subscriptions — create a rule and Richy Rich surfaces each due occurrence for you to confirm. Nothing posts without your say-so.</string>
+    <string name="recurring_due_heading">Due for confirmation</string>
+    <string name="recurring_confirm">Confirm…</string>
+    <string name="recurring_confirm_title">Post this occurrence?</string>
+    <string name="recurring_confirm_body">%1$s to %2$s, dated %3$s. It posts exactly once; confirming again never duplicates.</string>
+    <string name="recurring_confirm_yes">Post it</string>
+    <string name="recurring_confirm_no">Not now</string>
+    <string name="recurring_rules_heading">Your rules</string>
+    <string name="recurring_paused">paused</string>
+    <string name="recurring_pause">Pause</string>
+    <string name="recurring_resume">Resume</string>
 </resources>
+
 
 
 
