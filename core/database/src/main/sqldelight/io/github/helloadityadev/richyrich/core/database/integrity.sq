@@ -1,0 +1,82 @@
+-- Integrity self-check queries (SET-03; DATA_MODEL_VERIFICATION.md § 3).
+-- Read-only SELECTs surfaced by core:backup's IntegritySelfCheck; every
+-- query returns ONLY violations — an empty result means the check passes.
+
+-- 1. INV-1: every posted entry balances in base units.
+postingsBalancedByTxn:
+SELECT
+  p.txn_id AS txn_id,
+  SUM(CASE WHEN p.side = 'debit'  THEN p.amount_base_minor ELSE 0 END) AS debit_base,
+  SUM(CASE WHEN p.side = 'credit' THEN p.amount_base_minor ELSE 0 END) AS credit_base
+FROM v_posted_posting p
+GROUP BY p.txn_id
+HAVING debit_base != credit_base;
+
+-- 2. INV-3 (accounts half): postings whose account row is missing.
+postingsWithMissingAccount:
+SELECT p.id AS id, p.account_id AS account_id
+FROM posting p LEFT JOIN account a ON a.id = p.account_id
+WHERE a.id IS NULL;
+
+-- 3. Postings on non-posted rows (status discipline).
+txnsWithPostingsNotPosted:
+SELECT t.id AS id, t.status AS status
+FROM txn t JOIN posting p ON p.txn_id = t.id
+WHERE t.status != 'posted';
+
+-- 4. E11/P11: each original + its UNIQUE reversal net to zero per account.
+unbalancedReversalPairs:
+SELECT acct.id AS account_id, COALESCE(SUM(signed), 0) AS net_amount FROM (
+  SELECT p.account_id AS account_id,
+    CASE WHEN p.side = 'debit' THEN p.amount_base_minor ELSE -p.amount_base_minor END AS signed
+  FROM v_posted_posting p
+  JOIN txn t ON t.id = p.txn_id
+  WHERE t.reverses_txn_id IS NOT NULL OR t.id IN (SELECT reverses_txn_id FROM txn WHERE reverses_txn_id IS NOT NULL)
+) pairs
+JOIN account acct ON acct.id = account_id
+GROUP BY account_id
+HAVING net_amount != 0;
+
+-- 5. E17/P05: cumulative refund credits never exceed the original per account.
+refundsExceedingOriginal:
+WITH original_amounts AS (
+  SELECT o.id AS original_id, p.account_id AS account_id, p.amount_base_minor AS original_amount
+  FROM txn o JOIN posting p ON p.txn_id = o.id
+  WHERE o.txn_type = 'expense'
+),
+refund_totals AS (
+  SELECT r.refund_of_txn_id AS original_id, p.account_id AS account_id,
+         SUM(p.amount_base_minor) AS refund_total
+  FROM txn r JOIN posting p ON p.txn_id = r.id
+  WHERE r.refund_of_txn_id IS NOT NULL AND r.txn_type = 'refund'
+  GROUP BY r.refund_of_txn_id, p.account_id
+)
+SELECT oa.original_id AS original_id, rt.refund_total AS refund_total, oa.original_amount AS original_amount
+FROM refund_totals rt JOIN original_amounts oa
+  ON oa.original_id = rt.original_id AND oa.account_id = rt.account_id
+WHERE rt.refund_total > oa.original_amount;
+
+-- 6. Every posted txn carries a 'posted' lifecycle event.
+postedTxnsWithoutPostedEvent:
+SELECT t.id AS id
+FROM txn t
+WHERE t.status = 'posted'
+  AND NOT EXISTS (
+    SELECT 1 FROM txn_events e WHERE e.txn_id = t.id AND e.event_type = 'posted'
+  );
+
+-- 7. E14: duplicate idempotency keys (UNIQUE is the backstop; a hit means
+-- direct tampering outside the repository).
+duplicateIdempotencyKeys:
+SELECT idempotency_key AS idempotency_key, COUNT(*) AS uses
+FROM txn
+WHERE idempotency_key IS NOT NULL
+GROUP BY idempotency_key
+HAVING uses > 1;
+
+-- 8. D-006: money columns must carry integer text representations.
+nonIntegerMoneyColumns:
+SELECT p.id AS id, typeof(p.amount_minor) AS typeof_amount
+FROM posting p
+WHERE typeof(p.amount_minor) != 'integer'
+   OR typeof(p.amount_base_minor) != 'integer';

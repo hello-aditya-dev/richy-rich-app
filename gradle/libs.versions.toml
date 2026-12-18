@@ -58,11 +58,18 @@ androidx-fragment = { module = "androidx.fragment:fragment-ktx", version = "1.9.
 # (SECURITY_ARCHITECTURE.md § 3 "standard Argon2id implementation"; no
 # custom cryptography). Also supplies AES-GCM fallbacks on exotic JVMs.
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.83" }
+# kotlinx-serialization: the RICHY-BACKUP v1 header is REAL JSON
+# (BACKUP_AND_RESTORATION.md § 1 "plaintext JSON, UTF-8") — a maintained
+# parser beats a hand-rolled one for a format users must trust. 1.9.0 is
+# the newest release built against Kotlin 2.2.x (metadata-compatible with
+# the repo-wide pinned compiler; 1.10+ needs Kotlin 2.3+).
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.9.0" }
 kotlinx-collections-immutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable", version = "0.4.0" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 sqldelight = { id = "app.cash.sqldelight", version.ref = "sqldelight" }
