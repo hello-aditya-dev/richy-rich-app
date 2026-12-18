@@ -35,3 +35,6 @@ Thumbs.db
 # ktlint / detekt caches
 .ktlint-cache/
 detekt-report.*
+
+# Kotlin compiler session files (never project config)
+.kotlin/
