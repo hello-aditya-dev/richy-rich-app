@@ -71,9 +71,11 @@ class EncryptedDatabaseTest {
         val target = File(dir, "reopened.db")
         val openedSha = EncryptedDatabase.open(container, key, target).getOrThrow()
         assertEquals(sha, openedSha)
-        assertEquals(
-            plainDb.readBytes().size,
-            target.readBytes().size,
+        // BYTE equality — the report claims round-trip identity, so the
+        // proof must compare content, not length.
+        assertTrue(
+            plainDb.readBytes().contentEquals(target.readBytes()),
+            "reopened database must be byte-identical to the original plain file",
         )
         // And the reopened file is a working SQLite journal with the same rows.
         val driver = JdbcSqliteDriver("jdbc:sqlite:${target.absolutePath}")
@@ -149,7 +151,11 @@ class EncryptedDatabaseTest {
         // bad key length to force typed failure AFTER the first container exists.
         val badKeyResult = EncryptedDatabase.seal(plainDb, ByteArray(16), container)
         assertTrue(badKeyResult.isFailure)
-        assertEquals(before.size, container.readBytes().size)
+        // BYTE equality: the report says "byte-identical", so prove it.
+        assertTrue(
+            before.contentEquals(container.readBytes()),
+            "failed seal must leave the previous container byte-identical",
+        )
     }
 
     @Test

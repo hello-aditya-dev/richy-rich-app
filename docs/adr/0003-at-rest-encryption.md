@@ -99,3 +99,64 @@ AES-256-GCM + Argon2id file machinery for the RICHY-BACKUP container —
 B's engine is shared, not duplicated. The Argon2id implementation is
 Bouncy Castle (`bcprov-jdk18on`), a maintained, audited pure-Java
 provider; version pinned in the catalog.
+
+
+---
+
+## Revision 1 — S-008 (2026-12-18): Candidate B demoted; SQLCipher page-level encryption selected for the LIVE database
+
+**Status of this revision:** Implemented (dev repo, S-008); on-device
+numbers remain OPEN (owner hardware) exactly as before.
+
+**The lifecycle evidence that changed the decision.** Candidate B
+(Keystore-wrapped whole-file container) decrypts the database to a
+plaintext working file for SQLite to open. Under ABRUPT termination —
+force-stop, process kill, battery pull, crash, reboot — no close/re-seal
+hook runs, so the plaintext working file AND the SQLite WAL/SHM sidecars
+remain on disk in app-private storage. The wipe-on-close path only runs
+on clean shutdowns. Threat row "device thief pulls data via ADB/root"
+wins against a plaintext-at-rest file regardless of PIN: root/ADB can
+read app-private files, so plaintext residue after abrupt termination
+is precisely the threat at-rest encryption exists to stop. The S-008
+directive's own security review required threat-modelling exactly this
+before wiring; the conclusion is that Candidate B **cannot** satisfy
+"live database encrypted at rest" for a financial journal.
+
+**Selected replacement: page-level encryption via SQLCipher**
+(`net.zetetic:sqlcipher-android` 4.22.0, Maven Central, maintained fork
+of the upstream community edition):
+
+- every database page is encrypted with the database key; WAL pages are
+  encrypted too; nothing plaintext hits disk at any point in the
+  lifecycle, including force-stop (the previous statement holds because
+  the file on disk is ALWAYS the encrypted form — there is no
+  decrypt-to-plain step at all);
+- the key is a unique 256-bit CSPRNG key per book, wrapped by a
+  hardware-backed Android Keystore key (StrongBox where available, TEE
+  fallback documented) — see `DatabaseKeyManager`; the wrapped blob is
+  app-private and useless off-device;
+- the backup-passphrase key (RICHY-BACKUP, Argon2id) remains a SEPARATE
+  key with a separate purpose (portable across devices);
+- APK cost: ~2.1 MB native library per ABI — the 4-ABI total stays well
+  inside the ≤ 25 MB budget (P-12);
+- the API surface (`SupportOpenHelperFactory`) plugs into SQLDelight's
+  `AndroidSqliteDriver` factory parameter — no custom cryptography, a
+  maintained audited implementation (no homemade crypto rule intact).
+
+**Candidate B engine fate.** `EncryptedDatabase` (RRDBENC1) remains in
+`core:backup` as a hardened, fully tested engine for container-level
+at-rest needs; the LIVE database no longer depends on its
+decrypt-to-plain lifecycle. Its tests were hardened in S-008 to
+byte-equality proofs (round-trip identity, failed-seal rollback) after
+the S-008 review found size-equality overclaims.
+
+**Migration.** A legacy plaintext database (pre-encryption builds) is
+migrated once: rows copied into the encrypted database inside one
+transaction, plaintext file deleted only after commit; an interrupted
+migration re-runs harmlessly (`DatabaseModule.migrateLegacyPlaintextDatabase`).
+
+**What stays honestly OPEN (unchanged):** on-device benchmark numbers
+(owner hardware, methodology unchanged) and on-device execution of the
+instrumented gate `DatabaseEncryptionInstrumentedTest` (not-plaintext
+file, canary absence, wrapped-blob never contains raw key, encrypted
+driver round-trip, wrong-key refusal).

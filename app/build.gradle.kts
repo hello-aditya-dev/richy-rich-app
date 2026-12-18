@@ -65,6 +65,9 @@ dependencies {
     implementation(project(":core:backup"))
     implementation(libs.sqldelight.runtime)
     implementation(libs.sqldelight.android.driver)
+    // Track 2.7 (S-008): page-level live-DB encryption (ADR-0003 revision).
+    implementation(libs.sqlcipher.android)
+    implementation(libs.androidx.sqlite)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
