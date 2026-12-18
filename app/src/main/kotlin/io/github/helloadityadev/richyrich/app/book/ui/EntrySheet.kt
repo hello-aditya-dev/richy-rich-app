@@ -50,6 +50,7 @@ import io.github.helloadityadev.richyrich.domain.model.TxnType
 @Composable
 fun EntrySheet(
     viewModel: BookViewModel,
+    library: io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -67,10 +68,10 @@ fun EntrySheet(
     val parsed = AmountParser.parse(amountRaw, currency)
     val txnType = TxnType.valueOf(mode)
     val moneyAccounts = viewModel.moneyAccounts()
-    val categoryAccounts = viewModel.categoryAccounts(txnType)
-    val recentCategories = viewModel.recentCategoryNames(if (txnType == TxnType.INCOME) "income" else "expense")
-    val payeeSuggestions = viewModel.allPayees()
-    val knownTags = viewModel.allTags()
+    val categoryAccounts = library.categoryAccountsForEntry(txnType)
+    val recentCategories = library.recentCategoryNames(if (txnType == TxnType.INCOME) "income" else "expense")
+    val payeeSuggestions = library.allPayees()
+    val knownTags = library.allTags()
 
     // Default selections once accounts exist.
     LaunchedEffect(moneyAccounts.size) {
@@ -191,8 +192,10 @@ fun EntrySheet(
                         primary!!,
                         secondary!!,
                         note.ifBlank { null },
-                        payeeName = payee.takeIf { it.isNotBlank() },
-                        tags = tagsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                        BookService.EntryMetadata(
+                            payeeName = payee.takeIf { it.isNotBlank() },
+                            tags = tagsRaw.split(','),
+                        ),
                     )
                     viewModel.clearMessages()
                     onDismiss()
@@ -279,7 +282,7 @@ private fun stringForSecondary(t: TxnType): String =
 internal fun CategoryPickerField(
     label: String,
     selected: String?,
-    categories: List<BookService.AccountView>,
+    categories: List<io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel.CategoryView>,
     recentNames: List<String>,
     onSelect: (String) -> Unit,
 ) {

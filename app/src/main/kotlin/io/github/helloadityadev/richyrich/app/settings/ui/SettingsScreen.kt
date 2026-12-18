@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.helloadityadev.richyrich.R
-import io.github.helloadityadev.richyrich.app.book.BookViewModel
 import io.github.helloadityadev.richyrich.app.settings.SettingsRepository
 import io.github.helloadityadev.richyrich.app.settings.SettingsViewModel
 import io.github.helloadityadev.richyrich.core.designsystem.component.RRCard
@@ -72,7 +71,7 @@ import java.util.Locale
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     lockSummary: LockSummary,
-    bookViewModel: BookViewModel? = null,
+    library: io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel? = null,
     modifier: Modifier = Modifier,
 ) {
     val bookState by viewModel.bookState.collectAsStateWithDefault()
@@ -94,14 +93,14 @@ fun SettingsScreen(
         item { LedgerProfileSection(viewModel, bookState) }
         item { AppearanceSection(viewModel, bookState) }
         item { SecuritySection(viewModel, bookState, lockSummary) }
-        if (bookViewModel != null) {
+        if (library != null) {
             item {
                 androidx.compose.material3.OutlinedButton(onClick = { showCategories = !showCategories }) {
                     Text(stringResource(R.string.settings_categories_entry))
                 }
             }
             if (showCategories) {
-                item { CategoryManageScreen(bookViewModel) }
+                item { CategoryManageScreen(library) }
             }
         }
         item { DataSection(viewModel, dataState) }

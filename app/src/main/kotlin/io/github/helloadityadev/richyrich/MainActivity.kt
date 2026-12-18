@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
             val gate: LockGateViewModel = viewModel(factory = LockGateViewModelFactory.default(this))
             val settings: SettingsViewModel = viewModel()
             val book: BookViewModel = viewModel()
+            val library: io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel = viewModel()
             val onboarding: OnboardingViewModel = viewModel()
             val bookState by book.state.collectAsState()
             val onboardingState by onboarding.state.collectAsState()
@@ -121,7 +122,7 @@ class MainActivity : ComponentActivity() {
                             tabContent = { tab ->
                                 RRTabScreen(
                                     tab = tab,
-                                    ledgerContent = { LedgerScreen(viewModel = book) },
+                                    ledgerContent = { LedgerScreen(viewModel = book, library = library) },
                                     moreContent = {
                                         SettingsScreen(
                                             viewModel = settings,
@@ -130,7 +131,7 @@ class MainActivity : ComponentActivity() {
                                                     enabled = lockState.enabled,
                                                     biometricAvailable = false,
                                                 ),
-                                            bookViewModel = book,
+                                            library = library,
                                         )
                                     },
                                     homeContent = { DashboardScreen(viewModel = book) },
@@ -143,12 +144,14 @@ class MainActivity : ComponentActivity() {
                             entrySheet = { onDismiss ->
                                 io.github.helloadityadev.richyrich.app.book.ui.EntrySheet(
                                     viewModel = book,
+                                    library = library,
                                     onDismiss = onDismiss,
                                 )
                             },
                             splitSheet = { onDismiss ->
                                 io.github.helloadityadev.richyrich.app.book.ui.SplitEntrySheet(
                                     viewModel = book,
+                                    library = library,
                                     onDismiss = onDismiss,
                                 )
                             },

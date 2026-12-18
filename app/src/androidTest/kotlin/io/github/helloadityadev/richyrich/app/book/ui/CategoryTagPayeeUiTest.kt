@@ -24,7 +24,7 @@ class CategoryTagPayeeUiTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun buildViewModel(): BookViewModel {
+    private fun buildPair(): Pair<BookViewModel, io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         // The PRODUCTION driver stack: SQLCipher-backed Android driver with
         // a Keystore-wrapped key (same pattern as
@@ -45,27 +45,31 @@ class CategoryTagPayeeUiTest {
         val repo = JournalRepository(db, driver)
         repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
         repo.setSetting("book.base_currency", "INR")
-        return BookViewModel(repo)
+        val bookVm = BookViewModel(repo)
+        val library =
+            io.github.helloadityadev.richyrich.app.book
+                .CategoryLibraryViewModel(repo)
+        return bookVm to library
     }
 
     @Test
-    fun createCategory_thenSelectInExpenseEntry_andSeeItInLedger() {
-        val vm = buildViewModel()
-        compose.setContent { RichyRichTheme { LedgerScreen(viewModel = vm) } }
-        vm.createCategory("Transport", "expense", null)
+    fun createCategory_thenSeeItInLedgerFilterOptions() {
+        val (vm, library) = buildPair()
+        compose.setContent { RichyRichTheme { LedgerScreen(viewModel = vm, library = library) } }
+        library.createCategory("Transport", "expense", null)
         compose.waitForIdle()
         // The category is queryable through the same VM the UI binds to.
-        check(vm.activeCategories("expense").any { it.name == "Transport" })
+        check(library.activeCategories("expense").any { it.name == "Transport" })
         compose.onNodeWithText("Filter by category").assertIsDisplayed()
     }
 
     @Test
     fun entrySheetShowsTypeAwarePickersAndPayeeTagFields() {
-        val vm = buildViewModel()
+        val (vm, library) = buildPair()
         vm.ensureDefaultCategories()
         compose.setContent {
             RichyRichTheme {
-                EntrySheet(viewModel = vm, onDismiss = {})
+                EntrySheet(viewModel = vm, library = library, onDismiss = {})
             }
         }
         compose.waitForIdle()
@@ -76,7 +80,7 @@ class CategoryTagPayeeUiTest {
 
     @Test
     fun ledgerCategoryFilterNarrowsRowsWithoutChangingTotals() {
-        val vm = buildViewModel()
+        val (vm, library) = buildPair()
         vm.ensureDefaultCategories()
         vm.postEntry(TxnTypeExpense, 50_000L, "Assets:Cash", "Expenses:Food", null)
         compose.waitForIdle()

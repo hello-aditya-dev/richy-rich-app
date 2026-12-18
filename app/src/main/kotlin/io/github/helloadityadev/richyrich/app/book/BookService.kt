@@ -57,6 +57,19 @@ class BookService(
         val expensesThisMonthMinor: Long,
     )
 
+    /** S-013: optional payee + tag lenses for one entry (ADR-0004). */
+    data class EntryMetadata(
+        val payeeName: String? = null,
+        val tags: List<String> = emptyList(),
+    ) {
+        /** Normalized view: trimmed payee, distinct non-blank tags. */
+        fun sanitized() =
+            EntryMetadata(
+                payeeName = payeeName?.trim()?.takeIf { it.isNotEmpty() },
+                tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            )
+    }
+
     data class EntryDraft(
         val type: TxnType,
         val amountMinor: Long,

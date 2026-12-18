@@ -39,6 +39,7 @@ import io.github.helloadityadev.richyrich.domain.model.Money
 @Composable
 fun LedgerScreen(
     viewModel: BookViewModel,
+    library: io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
@@ -49,7 +50,7 @@ fun LedgerScreen(
     // journal; the filter only narrows the display.
     var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val ledgerRows = viewModel.filteredLedger(categoryFilter)
-    val filterOptions = viewModel.categoryAccounts().map { it.name }
+    val filterOptions = library.categoryAccountsForEntry(null).map { it.name }
 
     androidx.compose.foundation.layout.Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = RRSpacing.Screen),

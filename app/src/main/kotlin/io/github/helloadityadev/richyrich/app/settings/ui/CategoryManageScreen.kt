@@ -22,31 +22,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import io.github.helloadityadev.richyrich.R
-import io.github.helloadityadev.richyrich.app.book.BookService
-import io.github.helloadityadev.richyrich.app.book.BookViewModel
+import io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel
 import io.github.helloadityadev.richyrich.core.designsystem.component.RRCard
 import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
 
-/**
- * S-013 — category management (Settings → More): calm income/expense
- * grouping, subcategories indented, archived section, create/rename/
- * archive/restore/merge with repository-validated plain-language errors,
- * accessible up/down reorder (no gestures). The journal is never touched:
- * rename/archive/merge preserve all history (ADR-0004).
- */
+// S-013 — category management (Settings → More): calm income/expense
+// grouping, subcategories indented, archived section, create/rename/
+// archive/restore/merge with repository-validated plain-language errors,
+// accessible up/down reorder (no gestures). The journal is never touched:
+// rename/archive/merge preserve all history (ADR-0004).
+
+/** Bundles the row actions so CategoryRow stays under the detekt param budget. */
+data class CategoryActions(
+    val onRename: (() -> Unit)? = null,
+    val onArchive: (() -> Unit)? = null,
+    val onUnarchive: (() -> Unit)? = null,
+    val onMerge: (() -> Unit)? = null,
+    val onMoveUp: (() -> Unit)? = null,
+    val onMoveDown: (() -> Unit)? = null,
+)
+
 @Composable
 fun CategoryManageScreen(
-    bookViewModel: BookViewModel,
+    library: CategoryLibraryViewModel,
     modifier: Modifier = Modifier,
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var createType by rememberSaveable { mutableStateOf("expense") }
-    var renameTarget by rememberSaveable { mutableStateOf<BookService.AccountView?>(null) }
-    var mergeTarget by rememberSaveable { mutableStateOf<BookService.AccountView?>(null) }
+    // Ids only: rememberSaveable must survive process death (parcel-safe).
+    var renameTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var mergeTargetId by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    val bookState by bookViewModel.state.collectAsState()
-    val all = bookViewModel.allCategoriesManaged()
-    val totals = bookViewModel.categoryTotals("expense") + bookViewModel.categoryTotals("income")
+    val bookState by library.state.collectAsState()
+    val all = library.allCategoriesManaged()
+    val totals = library.categoryTotals("expense") + library.categoryTotals("income")
 
     Column(
         modifier = modifier.fillMaxWidth().padding(RRSpacing.Lg),
@@ -78,24 +87,27 @@ fun CategoryManageScreen(
                     view = root,
                     indent = false,
                     totalMinor = totals[root.id],
-                    onRename = { renameTarget = root },
-                    onArchive = { bookViewModel.archiveCategory(root.id) },
-                    onUnarchive = { bookViewModel.unarchiveCategory(root.id) },
-                    onMerge = { mergeTarget = root },
-                    onMoveUp = { moveCategory(bookViewModel, roots, root, -1) },
-                    onMoveDown = { moveCategory(bookViewModel, roots, root, +1) },
+                    actions =
+                        CategoryActions(
+                            onRename = { renameTargetId = root.id },
+                            onArchive = { library.archiveCategory(root.id) },
+                            onUnarchive = { library.unarchiveCategory(root.id) },
+                            onMerge = { mergeTargetId = root.id },
+                            onMoveUp = { moveCategory(library, roots, root, -1) },
+                            onMoveDown = { moveCategory(library, roots, root, +1) },
+                        ),
                 )
-                bookViewModel.categoryChildren(root.id).sortedBy { it.name }.forEach { child ->
+                library.categoryChildren(root.id).sortedBy { it.name }.forEach { child ->
                     CategoryRow(
                         view = child,
                         indent = true,
                         totalMinor = totals[child.id],
-                        onRename = { renameTarget = child },
-                        onArchive = { bookViewModel.archiveCategory(child.id) },
-                        onUnarchive = { bookViewModel.unarchiveCategory(child.id) },
-                        onMerge = null,
-                        onMoveUp = null,
-                        onMoveDown = null,
+                        actions =
+                            CategoryActions(
+                                onRename = { renameTargetId = child.id },
+                                onArchive = { library.archiveCategory(child.id) },
+                                onUnarchive = { library.unarchiveCategory(child.id) },
+                            ),
                     )
                 }
             }
@@ -110,12 +122,7 @@ fun CategoryManageScreen(
                         view = a,
                         indent = false,
                         totalMinor = totals[a.id],
-                        onRename = null,
-                        onArchive = null,
-                        onUnarchive = { bookViewModel.unarchiveCategory(a.id) },
-                        onMerge = null,
-                        onMoveUp = null,
-                        onMoveDown = null,
+                        actions = CategoryActions(onUnarchive = { library.unarchiveCategory(a.id) }),
                     )
                 }
             }
@@ -138,31 +145,33 @@ fun CategoryManageScreen(
             parentOptions = all.filter { it.type == createType && !it.archived && it.parentId == null },
             onDismiss = { showCreate = false },
             onCreate = { name, parentId ->
-                bookViewModel.createCategory(name, createType, parentId)
+                library.createCategory(name, createType, parentId)
                 showCreate = false
             },
         )
     }
-    renameTarget?.let { target ->
+    renameTargetId?.let { targetId ->
+        val target = all.firstOrNull { it.id == targetId } ?: return@let
         TextPromptDialog(
             title = stringResource(R.string.categories_rename_title, target.name),
             initial = target.name,
             confirmLabel = stringResource(R.string.categories_rename_confirm),
-            onDismiss = { renameTarget = null },
+            onDismiss = { renameTargetId = null },
             onConfirm = { newName ->
-                bookViewModel.renameCategory(target.id, newName)
-                renameTarget = null
+                library.renameCategory(target.id, newName)
+                renameTargetId = null
             },
         )
     }
-    mergeTarget?.let { source ->
+    mergeTargetId?.let { sourceId ->
+        val source = all.firstOrNull { it.id == sourceId } ?: return@let
         val candidates =
             all.filter {
                 it.type == source.type && !it.archived && it.id != source.id &&
                     it.parentId == null
             }
         AlertDialog(
-            onDismissRequest = { mergeTarget = null },
+            onDismissRequest = { mergeTargetId = null },
             confirmButton = {},
             title = { Text(stringResource(R.string.categories_merge_title, source.name)) },
             text = {
@@ -180,8 +189,8 @@ fun CategoryManageScreen(
                         ) {
                             Text(candidate.name)
                             TextButton(onClick = {
-                                bookViewModel.mergeCategory(source.id, candidate.id)
-                                mergeTarget = null
+                                library.mergeCategory(source.id, candidate.id)
+                                mergeTargetId = null
                             }) { Text(stringResource(R.string.categories_merge_into, candidate.name)) }
                         }
                     }
@@ -195,9 +204,9 @@ fun CategoryManageScreen(
 }
 
 private fun moveCategory(
-    vm: BookViewModel,
-    siblings: List<BookService.AccountView>,
-    target: BookService.AccountView,
+    library: CategoryLibraryViewModel,
+    siblings: List<CategoryLibraryViewModel.CategoryView>,
+    target: CategoryLibraryViewModel.CategoryView,
     delta: Int,
 ) {
     val ordered = siblings.sortedWith(compareBy({ it.archived }, { it.name }))
@@ -213,22 +222,23 @@ private fun moveCategory(
                 swapWith -> idx.toLong()
                 else -> i.toLong()
             }
-        vm.setCategoryOrder(view.id, order)
+        library.setCategoryOrder(view.id, order)
     }
 }
 
 @Composable
 private fun CategoryRow(
-    view: BookService.AccountView,
+    view: CategoryLibraryViewModel.CategoryView,
     indent: Boolean,
     totalMinor: Long?,
-    onRename: (() -> Unit)?,
-    onArchive: (() -> Unit)?,
-    onUnarchive: (() -> Unit)?,
-    onMerge: (() -> Unit)?,
-    onMoveUp: (() -> Unit)?,
-    onMoveDown: (() -> Unit)?,
+    actions: CategoryActions,
 ) {
+    val onRename = actions.onRename
+    val onArchive = actions.onArchive
+    val onUnarchive = actions.onUnarchive
+    val onMerge = actions.onMerge
+    val onMoveUp = actions.onMoveUp
+    val onMoveDown = actions.onMoveDown
     RRCard(
         modifier =
             if (indent) {
@@ -277,7 +287,7 @@ private fun CategoryRow(
 @Composable
 private fun CreateCategoryDialog(
     type: String,
-    parentOptions: List<BookService.AccountView>,
+    parentOptions: List<CategoryLibraryViewModel.CategoryView>,
     onDismiss: () -> Unit,
     onCreate: (String, Long?) -> Unit,
 ) {

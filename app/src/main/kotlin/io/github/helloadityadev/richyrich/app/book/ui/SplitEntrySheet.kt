@@ -47,13 +47,14 @@ import java.time.LocalDate
 @Composable
 fun SplitEntrySheet(
     viewModel: BookViewModel,
+    library: io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
     val currency = runCatching { Currencies.forCode(state.baseCurrency) }.getOrNull() ?: Currencies.INR
     val moneyAccounts = viewModel.moneyAccounts()
-    val categoryAccounts = viewModel.categoryAccounts()
+    val categoryAccounts = library.categoryAccountsForEntry(null)
 
     var totalRaw by rememberSaveable { mutableStateOf("") }
     var isIncome by rememberSaveable { mutableStateOf(false) }
