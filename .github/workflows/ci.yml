@@ -101,6 +101,13 @@ jobs:
       # Track 2.6: the audit now checks the BUILT artifacts, not only
       # source declarations. Assemble the debug APK and dump the merged
       # manifests first; every gate below must hold for CI to stay green.
+      # Same bounded memory as the build job: this job ALSO builds (the
+      # KSP Metaspace OOM with the SQLCipher native lib in the graph hit
+      # every gradle invocation with default daemon memory — S-009 fix).
+      - name: Configure Gradle memory (audit job)
+        run: |
+          mkdir -p ~/.gradle
+          printf 'org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=640m -Dfile.encoding=UTF-8\nkotlin.daemon.jvmargs=-Xmx1024m\n' > ~/.gradle/gradle.properties
       - name: Build debug APK (artifact under audit)
         run: ./gradlew :app:assembleDebug --no-daemon
 
