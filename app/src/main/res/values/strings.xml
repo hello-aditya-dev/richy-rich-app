@@ -161,6 +161,7 @@
     <string name="split_save">Save split</string>
         <string name="insights_accounts_tab">Accounts</string>
     <string name="insights_recurring_tab">Recurring</string>
+    <string name="insights_search_tab">Search</string>
     <string name="recurring_title">Recurring</string>
     <string name="recurring_empty_title">No recurring rules yet</string>
     <string name="recurring_empty_body">Rent, salary, subscriptions — create a rule and Richy Rich surfaces each due occurrence for you to confirm. Nothing posts without your say-so.</string>
@@ -174,7 +175,14 @@
     <string name="recurring_paused">paused</string>
     <string name="recurring_pause">Pause</string>
     <string name="recurring_resume">Resume</string>
+    <string name="account_history_balance">Balance: %1$s</string>
+    <string name="account_history_empty">No activity on this account yet.</string>
+    <string name="search_label">Search your book</string>
+    <string name="search_prompt">Search notes, accounts and categories — two letters or more.</string>
+    <string name="search_no_results">Nothing matches \"%1$s\".</string>
 </resources>
+
+
 
 
 

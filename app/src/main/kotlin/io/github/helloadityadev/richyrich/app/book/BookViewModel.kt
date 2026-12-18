@@ -149,6 +149,12 @@ class BookViewModel
         /** Full detail projection for one transaction (S-009 Slice 2). */
         fun txnDetail(guid: String): TxnDetail? = TxnDetailBuilder.forGuid(repo, guid)
 
+        /** Global search (S-009 Slice 6). */
+        fun search(query: String): List<LedgerRow> = book.search(query)
+
+        /** Per-account history (S-009 Slice 5). */
+        fun accountHistory(accountId: Long): List<LedgerRow> = book.accountHistory(accountId)
+
         // -- Recurring rules (S-009 Slice 4) ------------------------------------
 
         private val recurringBook: RecurringRuleBook =

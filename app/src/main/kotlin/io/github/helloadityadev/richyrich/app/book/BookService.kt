@@ -462,6 +462,19 @@ class BookService(
 
     fun ledger(): List<LedgerRow> = repo.ledger()
 
+    /** Per-account history (S-009 Slice 5): journal-derived, running balance included. */
+    fun accountHistory(accountId: Long): List<LedgerRow> = repo.accountLedger(accountId)
+
+    /**
+     * Global search (S-009 Slice 6): note + account-name matches,
+     * deduplicated to ONE row per matched transaction (posting grain
+     * internally, entry grain for the user).
+     */
+    fun search(query: String): List<LedgerRow> =
+        repo
+            .searchPostings(query.trim())
+            .distinctBy { it.txnGuid }
+
     fun countTxns(): Long = repo.countTxns()
 
     private fun newGuid(): String = "rr-" + UUID.randomUUID().toString()

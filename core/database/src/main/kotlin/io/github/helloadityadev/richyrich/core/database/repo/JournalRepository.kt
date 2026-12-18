@@ -308,6 +308,59 @@ class JournalRepository(
         }
     }
 
+    /**
+     * Per-account history (S-009 Slice 5): chronological postings of one
+     * account with a running signed balance (same discipline as [ledger]).
+     */
+    fun accountLedger(accountId: Long): List<LedgerRow> {
+        val running = 0L
+        var acc = running
+        return db.postingQueries.postingsLedgerForAccount(accountId).executeAsList().map { row ->
+            val delta = if (row.side == "debit") row.amount_base_minor else -row.amount_base_minor
+            acc += delta
+            LedgerRow(
+                dateLocal = row.date_local,
+                txnGuid = row.txn_guid,
+                txnType = row.txn_type,
+                txnDbId = row.txn_db_id,
+                accountId = row.account_id,
+                accountName = row.account_name,
+                side = row.side,
+                amountMinor = row.amount_minor,
+                currencyCode = row.currency_code,
+                amountBaseMinor = row.amount_base_minor,
+                runningSigned = acc,
+            )
+        }
+    }
+
+    /**
+     * Global search (S-009 Slice 6): postings whose transaction note or
+     * account name matches the query (case-insensitive via SQL LIKE's
+     * ASCII folding; the FTS5 index arrives with its population track).
+     */
+    fun searchPostings(
+        query: String,
+        limit: Long = 100,
+    ): List<LedgerRow> {
+        val q = "%$query%"
+        return db.postingQueries.searchPostings(q, q, limit).executeAsList().map { row ->
+            LedgerRow(
+                dateLocal = row.date_local,
+                txnGuid = row.txn_guid,
+                txnType = row.txn_type,
+                txnDbId = row.txn_db_id,
+                accountId = row.account_id,
+                accountName = row.account_name,
+                side = row.side,
+                amountMinor = row.amount_minor,
+                currencyCode = row.currency_code,
+                amountBaseMinor = row.amount_base_minor,
+                runningSigned = 0L,
+            )
+        }
+    }
+
     fun countTxns(): Long = db.txnQueries.countTxns().executeAsOne()
 
     fun countPostings(): Long = db.postingQueries.countPostings().executeAsOne()

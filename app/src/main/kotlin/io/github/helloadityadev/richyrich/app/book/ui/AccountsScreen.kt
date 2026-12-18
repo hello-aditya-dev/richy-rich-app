@@ -1,5 +1,6 @@
 package io.github.helloadityadev.richyrich.app.book.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +10,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -32,6 +37,7 @@ import io.github.helloadityadev.richyrich.domain.model.Money
  * live journal-derived balance, type and currency - with a real empty
  * state (never a placeholder list).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountsScreen(
     viewModel: BookViewModel,
@@ -39,6 +45,7 @@ fun AccountsScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val money = state.accounts.filter { it.type == "asset" || it.type == "liability" }
+    var selectedAccount by rememberSaveable { mutableStateOf<Long?>(null) }
 
     LazyColumn(
         modifier =
@@ -75,16 +82,38 @@ fun AccountsScreen(
             }
         }
         items(money, key = { it.id }) { account ->
-            AccountRow(account = account)
+            AccountRow(
+                account = account,
+                onClick = { selectedAccount = account.id },
+            )
         }
         item { Spacer(Modifier.height(RRSpacing.Lg)) }
+    }
+
+    selectedAccount?.let { id ->
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { selectedAccount = null },
+        ) {
+            AccountHistorySheet(
+                viewModel = viewModel,
+                accountId = id,
+            )
+        }
     }
 }
 
 @Composable
-private fun AccountRow(account: BookService.AccountView) {
+private fun AccountRow(
+    account: BookService.AccountView,
+    onClick: () -> Unit,
+) {
     val currency: Currency = runCatching { Currencies.forCode(account.currencyCode) }.getOrNull() ?: Currencies.INR
-    RRCard(modifier = Modifier.fillMaxWidth()) {
+    RRCard(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick),
+    ) {
         Row(
             modifier =
                 Modifier
