@@ -207,7 +207,7 @@ private fun FirstAccountStep(
     // screen's logic but inlined here as a compact guided form.
     var name by rememberSaveable { mutableStateOf("") }
     var openingRaw by rememberSaveable { mutableStateOf("") }
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val defaultName = stringResource(R.string.first_account_default_name)
 
     Text(stringResource(R.string.onboarding_first_account_lede))
     RRCard(modifier = Modifier.fillMaxWidth()) {
@@ -239,7 +239,7 @@ private fun FirstAccountStep(
                                 io.github.helloadityadev.richyrich.domain.model.Currencies.INR,
                             ).getOrNull()
                     bookViewModel.addAccount(
-                        name = name.ifBlank { context.getString(R.string.first_account_default_name) },
+                        name = name.ifBlank { defaultName },
                         type = io.github.helloadityadev.richyrich.domain.model.AccountType.ASSET,
                         openingBalanceMinor = parsed?.minor ?: 0L,
                     )

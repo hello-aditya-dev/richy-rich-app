@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
             val book: BookViewModel = viewModel()
             val onboarding: OnboardingViewModel = viewModel()
             val bookState by book.state.collectAsState()
+            val onboardingState by onboarding.state.collectAsState()
             val settingsBook by settings.bookState.collectAsState()
             val lockState: LockState = gate.state.collectAsState().value
             applySecureFlag(lockState.enabled)
@@ -93,7 +94,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    onboarding.state.value.step != OnboardingViewModel.Step.DONE -> {
+                    onboardingState.step != OnboardingViewModel.Step.DONE -> {
                         // Journey interrupted mid-way (process death etc.):
                         // resume the guided steps; the base-currency gate
                         // above already passed for this book.
