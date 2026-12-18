@@ -67,23 +67,88 @@ jobs:
           java -jar /tmp/detekt.jar --input app,core/domain,core/designsystem,core/database/src/main/kotlin,core/database/src/test/kotlin --config config/detekt/detekt.yml --report txt:/tmp/detekt-report.txt
 
   no-network-audit:
-    name: No INTERNET permission (Option A)
+    name: No-network posture (merged manifest + APK + deps)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Fail if the merged manifest requests network access
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK components
         run: |
-          # Track 2.6 guard, active from day one: the app declares NO network
-          # permissions (Option A, OFFLINE_FIRST_ARCHITECTURE.md). Any source
-          # or manifest that adds one turns this job red.
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Track 2.6: the audit now checks the BUILT artifacts, not only
+      # source declarations. Assemble the debug APK and dump the merged
+      # manifests first; every gate below must hold for CI to stay green.
+      - name: Build debug APK (artifact under audit)
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Fail if the merged manifests request any network permission
+        run: |
+          for M in app/build/intermediates/merged_manifests/*/process*Manifest/AndroidManifest.xml; do
+            echo "audit: $M"
+            if grep -E "android.permission.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|CHANGE_NETWORK_STATE|CHANGE_WIFI_STATE|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|BLUETOOTH)" "$M"; then
+              echo "::error::Network/privacy permission reached the merged manifest — Option A forbids it"
+              exit 1
+            fi
+          done
+          echo "Merged manifests clean — no network permissions"
+
+      - name: Fail if the BUILT APK carries any permission beyond the approved set
+        run: |
+          AAPT="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/37.0.0/aapt2"
+          PERMS="$($AAPT dump permissions app/build/outputs/apk/debug/app-debug.apk | grep 'uses-permission' || true)"
+          echo "$PERMS"
+          APPROVED="^(android.permission.(USE_BIOMETRIC|USE_FINGERPRINT)|io.github.helloadityadev.richyrich.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)$"
+          while IFS= read -r line; do
+            NAME="$(echo "$line" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+            [ -z "$NAME" ] && continue
+            if ! echo "$NAME" | grep -E "$APPROVED" > /dev/null; then
+              echo "::error::Unapproved permission in the APK: $NAME"
+              exit 1
+            fi
+          done <<< "$PERMS"
+          echo "APK permission set verified against the approved matrix"
+
+      - name: Fail if the dependency graph contains network/telemetry artifacts
+        run: |
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon -q > /tmp/deps.txt || true
+          ./gradlew :app:dependencies --configuration debugRuntimeClasspath --no-daemon -q > /tmp/deps-debug.txt || true
+          if grep -iE "okhttp|retrofit|volley|firebase|crashlytics|analytics|play-services|ads|facebook|segment|mixpanel|amplitude|sentry|bugsnag|glide|coil|picasso|connectivity" /tmp/deps.txt /tmp/deps-debug.txt; then
+            echo "::error::Network/telemetry artifact found in the dependency graph"
+            exit 1
+          fi
+          echo "Dependency graph carries no network/telemetry artifacts"
+
+      - name: Fail on any network path in source
+        run: |
+          # Source-level backstop (the pre-2.6 check, kept).
           if grep -rIn --include="*.xml" --include="*.kt" --include="*.kts" \
               -e "android.permission.INTERNET" \
               -e "android.permission.ACCESS_NETWORK_STATE" \
               -e "uses-permission.*android.permission.*NETWORK" \
               app core feature 2>/dev/null; then
-            echo "::error::Network permission detected — Option A forbids it"
+            echo "::error::Network permission declared in source — Option A forbids it"
             exit 1
           fi
-          echo "No network permissions declared — Option A holds"
+          if grep -rIn --include="*.kt" \
+              -e "java.net.Socket" -e "java.net.URL" -e "java.net.HttpURLConnection" \
+              -e "okhttp3" -e "retrofit2" -e "android.net.ConnectivityManager" \
+              app/src core 2>/dev/null; then
+            echo "::error::Network-capable API in source — Option A forbids it"
+            exit 1
+          fi
+          echo "No network path in source — Option A holds"
