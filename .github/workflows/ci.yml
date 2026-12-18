@@ -34,6 +34,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # KSP metaspace ceiling on 7 GB runners with the SQLCipher native
+      # lib in the graph: bound the daemon the same way the reference
+      # sandbox does (see gradle.properties history).
+      - name: Configure Gradle memory
+        run: |
+          mkdir -p ~/.gradle
+          printf 'org.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=640m -Dfile.encoding=UTF-8\nkotlin.daemon.jvmargs=-Xmx1024m\n' > ~/.gradle/gradle.properties
+
       - name: Build and run unit tests
         run: ./gradlew build --stacktrace --no-daemon
 
