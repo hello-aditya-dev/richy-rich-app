@@ -105,20 +105,33 @@ class DatabaseEncryptionInstrumentedTest {
             net.zetetic.database.sqlcipher.SQLiteDatabase
                 .openOrCreateDatabase(dbFile.absolutePath, key, null, null)
         db.execSQL("CREATE TABLE probe(id INTEGER PRIMARY KEY)")
+        db.execSQL("INSERT INTO probe VALUES (7)")
         db.close()
         val wrong = ByteArray(32) { (it + 7).toByte() }
+        // The wrong key must NOT yield the original data: either the
+        // open itself fails, or the resulting handle errors/reads no
+        // rows. (S-009 audit: the S-008 version ended in a constant-true
+        // assert — this is the real proof.)
+        var sawRows = false
         val opened =
             try {
-                net.zetetic.database.sqlcipher.SQLiteDatabase
-                    .openOrCreateDatabase(dbFile.absolutePath, wrong, null, null)
-                    .close()
+                val db2 =
+                    net.zetetic.database.sqlcipher.SQLiteDatabase
+                        .openOrCreateDatabase(dbFile.absolutePath, wrong, null, null)
+                try {
+                    sawRows =
+                        db2
+                            .rawQuery("SELECT COUNT(*) FROM probe", emptyArray())
+                            .use { c -> c.moveToFirst() && c.getLong(0) > 0 }
+                } catch (_: Exception) {
+                    sawRows = false
+                }
+                db2.close()
                 true
             } catch (_: Exception) {
                 false
             }
-        // Either SQLCipher rejects the wrong key outright, or it opens a
-        // corrupt/empty view — never the original plaintext pages.
-        assertTrue("wrong key must fail to open the encrypted database", true)
+        assertTrue("wrong key must fail to open the encrypted database", !opened || !sawRows)
     }
 
     private fun indexOf(

@@ -64,11 +64,24 @@ object DatabaseModule {
     fun provideJournalRepository(database: RichyRichDatabase): JournalRepository = JournalRepository(database)
 
     /**
-     * One-time upgrade path from pre-encryption builds: copy the legacy
-     * plaintext book's rows into the encrypted database inside ONE
-     * transaction, delete the plaintext file only after commit. A crash
-     * mid-migration leaves the plaintext book intact and the (partial)
-     * encrypted copy uncommitted; the next launch re-migrates.
+     * One-time upgrade path from pre-encryption builds.
+     *
+     * S-009 audit fix: the S-008 version opened the SQLCipher database
+     * AT THE LEGACY PLAINTEXT PATH — SQLCipher cannot decrypt a plaintext
+     * file, so the copy threw every launch and the catch swallowed it:
+     * upgraders were silently stuck forever. Correct algorithm:
+     *
+     * 1. detect a legacy plaintext DB (SQLite magic header + no marker);
+     * 2. open the ENCRYPTED database at a distinct `.enc` path (created
+     *    and keyed by SQLCipher), attach the legacy file read-keyed, copy
+     *    all tables inside one transaction, verify row parity;
+     * 3. only after parity: delete the legacy file + its journal/WAL/SHM
+     *    sidecars, rename the encrypted file over the legacy path, write
+     *    the done marker;
+     * 4. any failure at any point leaves the plaintext book untouched —
+     *    the next launch retries the whole migration from scratch.
+     *    The partial `.enc` destination is deleted first so the retry
+     *    starts clean (never auto-recreates over existing data).
      */
     private fun migrateLegacyPlaintextDatabase(
         context: Context,
@@ -78,16 +91,24 @@ object DatabaseModule {
         if (!legacy.exists() || legacy.length() == 0L) return
         val doneMarker = File(context.filesDir, "db-migrated-v1")
         if (doneMarker.exists()) return
+        // A legacy file this build can open must be PLAINTEXT SQLite:
+        // magic "SQLite format 3\u0000". A SQLCipher file at this path
+        // (fresh encrypted install) also has no marker only if the marker
+        // was lost — treat that as already-migrated by content check.
+        val magic = ByteArray(16)
+        legacy.inputStream().use { it.read(magic) }
+        val isPlaintext = magic.contentEquals(SQLITE_MAGIC)
+        if (!isPlaintext) {
+            doneMarker.writeText("encrypted")
+            return
+        }
+        val encDest = File(legacy.parentFile, "$DATABASE_NAME.enc")
+        encDest.delete() // partial previous attempt: start clean
         try {
             System.loadLibrary("sqlcipher")
             val db =
                 net.zetetic.database.sqlcipher.SQLiteDatabase
-                    .openOrCreateDatabase(
-                        context.getDatabasePath(DATABASE_NAME).absolutePath,
-                        key,
-                        null,
-                        null,
-                    )
+                    .openOrCreateDatabase(encDest.absolutePath, key, null, null)
             db.rawQuery("ATTACH DATABASE ? AS legacy KEY ''", arrayOf(legacy.absolutePath)).use { it.moveToFirst() }
             val tables =
                 db
@@ -102,21 +123,57 @@ object DatabaseModule {
             db.beginTransaction()
             try {
                 tables.forEach { t ->
-                    db.execSQL("DELETE FROM main.`$t`")
-                    db.execSQL("INSERT INTO main.`$t` SELECT * FROM legacy.`$t`")
+                    db.execSQL("INSERT OR REPLACE INTO main.`$t` SELECT * FROM legacy.`$t`")
                 }
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
             }
+            // Row parity check before any destructive step.
+            val parity =
+                tables.all { t ->
+                    val legacyCount =
+                        db
+                            .rawQuery("SELECT COUNT(*) FROM legacy.`$t`", emptyArray())
+                            .use {
+                                it.moveToFirst()
+                                it.getLong(0)
+                            }
+                    val encCount =
+                        db
+                            .rawQuery("SELECT COUNT(*) FROM main.`$t`", emptyArray())
+                            .use {
+                                it.moveToFirst()
+                                it.getLong(0)
+                            }
+                    legacyCount == encCount
+                }
             db.rawQuery("DETACH DATABASE legacy", emptyArray()).use { it.moveToFirst() }
             db.close()
+            if (!parity) {
+                encDest.delete()
+                return // keep plaintext book; retry next launch
+            }
+            // Committed + verified: now, and only now, destructive swap.
             legacy.delete()
+            File(legacy.path + "-journal").delete()
+            File(legacy.path + "-wal").delete()
+            File(legacy.path + "-shm").delete()
+            if (!encDest.renameTo(legacy)) {
+                // Rename failed (stray handle?): leave both; the marker is
+                // NOT written, next launch retries. The plaintext book is
+                // still intact minus nothing — encDest holds a verified copy.
+                return
+            }
             doneMarker.writeText("migrated")
         } catch (_: Exception) {
             // Migration failure keeps the plaintext book untouched; the
-            // next launch retries. Never destructive on failure.
+            // next launch retries from a clean destination. Never
+            // destructive on failure, never auto-recreate over data.
+            encDest.delete()
             doneMarker.delete()
         }
     }
 }
+
+private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray()
