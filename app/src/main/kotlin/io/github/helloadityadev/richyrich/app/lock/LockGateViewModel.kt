@@ -21,7 +21,7 @@ import javax.inject.Inject
 class LockGateViewModel
     @Inject
     constructor(
-        private val store: PinVerifierStore,
+        private val store: PinStore,
         private val clock: () -> Long,
     ) : ViewModel() {
         private val _state =

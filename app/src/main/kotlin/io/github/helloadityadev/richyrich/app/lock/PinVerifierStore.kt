@@ -17,6 +17,21 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
+ * S-012: the minimal PIN-store surface the onboarding journey depends on
+ * (interface seam so JVM tests can double it; the production
+ * implementation below is unchanged).
+ */
+interface PinStore {
+    fun setPin(pin: String)
+
+    fun verifyPin(pin: String): Boolean
+
+    fun isPinSet(): Boolean
+
+    fun clear()
+}
+
+/**
  * PIN verification storage for Track 2.2 — design recorded as dev-repo
  * ADR-0002 (SECURITY_ARCHITECTURE.md § 2 "no plaintext secrets").
  *
@@ -34,10 +49,11 @@ import javax.crypto.spec.SecretKeySpec
  * stops the casual snooper; the data underneath is encrypted regardless,
  * and there is no escrow to attack here.
  */
+
 class PinVerifierStore(
     context: Context,
     private val keystoreApi: KeystoreApi = RealKeystoreApi(),
-) {
+) : PinStore {
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     /** Abstraction over the Android Keystore so tests can fake it. */
@@ -83,14 +99,14 @@ class PinVerifierStore(
         private fun keystore(): KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
     }
 
-    fun isPinSet(): Boolean = prefs.contains(KEY_PIN_MAC) && keystoreApi.keyExists(KEY_ALIAS)
+    override fun isPinSet(): Boolean = prefs.contains(KEY_PIN_MAC) && keystoreApi.keyExists(KEY_ALIAS)
 
     /**
      * Sets (or replaces) the PIN: fresh random seed → sealed under the
      * Keystore key → store the HMAC. Both entries are written in one
      * commit so no half-set state can exist.
      */
-    fun setPin(pin: String) {
+    override fun setPin(pin: String) {
         require(pin.length in LockPolicy.MIN_PIN_LENGTH..LockPolicy.MAX_PIN_LENGTH) {
             "PIN length out of policy range"
         }
@@ -105,7 +121,7 @@ class PinVerifierStore(
     }
 
     /** Recompute + constant-time compare; false when anything is missing. */
-    fun verifyPin(pin: String): Boolean {
+    override fun verifyPin(pin: String): Boolean {
         val sealedText = prefs.getString(KEY_WRAPPED_SEED, null) ?: return false
         val storedMac = prefs.getString(KEY_PIN_MAC, null) ?: return false
         return try {
@@ -119,7 +135,7 @@ class PinVerifierStore(
     }
 
     /** Destroys PIN material: Keystore key + record together. */
-    fun clear() {
+    override fun clear() {
         if (keystoreApi.keyExists(KEY_ALIAS)) keystoreApi.deleteKey(KEY_ALIAS)
         prefs.edit().clear().apply()
     }

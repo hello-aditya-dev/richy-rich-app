@@ -20,10 +20,12 @@ import io.github.helloadityadev.richyrich.app.lock.LockGateViewModelFactory
 import io.github.helloadityadev.richyrich.app.lock.LockState
 import io.github.helloadityadev.richyrich.app.lock.ui.LockOverlayHost
 import io.github.helloadityadev.richyrich.app.navigation.RRTab
+import io.github.helloadityadev.richyrich.app.settings.OnboardingViewModel
 import io.github.helloadityadev.richyrich.app.settings.SettingsRepository
 import io.github.helloadityadev.richyrich.app.settings.SettingsViewModel
 import io.github.helloadityadev.richyrich.app.settings.ui.FirstRunBaseCurrencyScreen
 import io.github.helloadityadev.richyrich.app.settings.ui.LockSummary
+import io.github.helloadityadev.richyrich.app.settings.ui.OnboardingScreen
 import io.github.helloadityadev.richyrich.app.settings.ui.SettingsScreen
 import io.github.helloadityadev.richyrich.app.ui.RRTabScreen
 import io.github.helloadityadev.richyrich.app.ui.RichyRichAppShell
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
             val gate: LockGateViewModel = viewModel(factory = LockGateViewModelFactory.default(this))
             val settings: SettingsViewModel = viewModel()
             val book: BookViewModel = viewModel()
+            val onboarding: OnboardingViewModel = viewModel()
             val bookState by book.state.collectAsState()
             val settingsBook by settings.bookState.collectAsState()
             val lockState: LockState = gate.state.collectAsState().value
@@ -79,7 +82,30 @@ class MainActivity : ComponentActivity() {
                     }
 
                     !settingsBook.isBaseCurrencyChosen -> {
-                        FirstRunBaseCurrencyScreen(settingsViewModel = settings)
+                        OnboardingScreen(
+                            onboardingViewModel = onboarding,
+                            settingsViewModel = settings,
+                            bookViewModel = book,
+                            lockGateViewModel = gate,
+                            onFinished = {
+                                book.refresh()
+                            },
+                        )
+                    }
+
+                    onboarding.state.value.step != OnboardingViewModel.Step.DONE -> {
+                        // Journey interrupted mid-way (process death etc.):
+                        // resume the guided steps; the base-currency gate
+                        // above already passed for this book.
+                        OnboardingScreen(
+                            onboardingViewModel = onboarding,
+                            settingsViewModel = settings,
+                            bookViewModel = book,
+                            lockGateViewModel = gate,
+                            onFinished = {
+                                book.refresh()
+                            },
+                        )
                     }
 
                     bookState.accounts.none { it.type == "asset" || it.type == "liability" } -> {

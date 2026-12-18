@@ -20,9 +20,9 @@ import javax.inject.Singleton
 object LockModule {
     @Provides
     @Singleton
-    fun providePinVerifierStore(
+    fun providePinStore(
         @ApplicationContext context: Context,
-    ): PinVerifierStore = PinVerifierStore(context)
+    ): PinStore = PinVerifierStore(context)
 
     /** Injectable clock: epoch millis in production, controllable in tests. */
     @Provides

@@ -92,6 +92,9 @@ class SettingsRepository(
 
     private fun setting(key: String): String? = repo.setting(key)
 
+    /** S-012: public read of a single settings value (onboarding cursor). */
+    fun settingValue(key: String): String? = repo.setting(key)
+
     private fun put(
         key: String,
         value: String,
@@ -127,6 +130,9 @@ class SettingsRepository(
 
     fun setLockTimeoutMinutes(minutes: Int) = put(KEY_LOCK_TIMEOUT, minutes.toString())
 
+    /** S-012: the onboarding resume cursor (see OnboardingViewModel). */
+    fun setOnboardingStep(stepKey: String) = put(KEY_ONBOARDING_STEP, stepKey)
+
     fun recordBackupCompleted() = put(KEY_LAST_BACKUP, clock().toString())
 
     fun recordIntegrityCheck() = put(KEY_LAST_INTEGRITY, clock().toString())
@@ -139,6 +145,7 @@ class SettingsRepository(
         const val KEY_THEME = "app.theme"
         const val KEY_HAPTICS = "app.haptics"
         const val KEY_LOCK_TIMEOUT = "app.lock_timeout_minutes"
+        const val KEY_ONBOARDING_STEP = "onboarding.step"
         const val KEY_LAST_BACKUP = "book.last_backup_at"
         const val KEY_LAST_INTEGRITY = "book.last_integrity_check_at"
     }

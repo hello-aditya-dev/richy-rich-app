@@ -180,11 +180,32 @@
     <string name="search_label">Search your book</string>
     <string name="search_prompt">Search notes, accounts and categories — two letters or more.</string>
     <string name="search_no_results">Nothing matches \"%1$s\".</string>
+    <!-- S-012: guided onboarding journey -->
+    <string name="onboarding_step_title">Step %1$d of %2$d</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_skip">Skip for now</string>
+    <string name="onboarding_appearance_lede">Choose how Richy Rich looks. You can change this anytime in Settings.</string>
+    <string name="onboarding_first_account_lede">Create your first account — cash, a bank account, anything you track. An opening balance is optional; it posts to equity, keeping your books correct.</string>
+    <string name="onboarding_opening_balance">Opening balance (optional)</string>
+    <string name="onboarding_create_account">Create account</string>
+    <string name="onboarding_pin_lede">Protect your book with a PIN. It locks the app on this device; the database itself stays encrypted regardless.</string>
+    <string name="onboarding_pin_explainer">This PIN never leaves your device and is never stored in readable form. Forgetting it cannot be undone by anyone — there is no reset or recovery.</string>
+    <string name="onboarding_pin_create">Create PIN</string>
+    <string name="onboarding_pin_confirm">Confirm PIN</string>
+    <string name="onboarding_pin_mismatch">PINs do not match</string>
+    <string name="onboarding_pin_too_short">PIN must be at least 4 digits</string>
+    <string name="onboarding_pin_set">Set PIN</string>
+    <string name="onboarding_pin_skip">Skip — no app lock</string>
+    <string name="onboarding_biometric_lede">Unlock faster with biometrics, when your device supports it. The PIN always remains as fallback.</string>
+    <string name="onboarding_biometric_available">Biometric unlock is available on this device.</string>
+    <string name="onboarding_biometric_none_enrolled">No biometrics are enrolled on this device. You can enroll them later in system settings and enable this in Settings.</string>
+    <string name="onboarding_biometric_unavailable">Biometric unlock is not available on this device.</string>
+    <string name="onboarding_biometric_enable">Use biometrics</string>
+    <string name="onboarding_biometric_skip">Not now</string>
+    <string name="onboarding_autolock_lede">How soon should Richy Rich lock after you leave the app?</string>
+    <string name="autolock_immediate">Immediately</string>
+    <string name="autolock_1m">After 1 minute</string>
+    <string name="autolock_5m">After 5 minutes</string>
+    <string name="onboarding_finish">Start using Richy Rich</string>
+    <string name="welcome_privacy_promise">Everything stays on this device. No account, no cloud, no tracking — your money, every entry, accounted for.</string>
 </resources>
-
-
-
-
-
-
-
