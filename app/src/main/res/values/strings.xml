@@ -5,4 +5,24 @@
     <string name="ledger_prototype_subtitle">Prototype · 10,000 entries</string>
     <string name="ledger_row_amount_description">Transaction amount</string>
     <string name="ledger_row_balance_description">Running balance</string>
+
+    <!-- Track 2.1: app shell -->
+    <string name="tab_home_title">Home</string>
+    <string name="tab_insights_title">Insights</string>
+    <string name="tab_more_title">More</string>
+    <string name="tab_state_selected">selected</string>
+    <string name="tab_state_unselected">not selected</string>
+    <string name="add_entry_description">Add entry</string>
+    <string name="entry_sheet_title">New entry</string>
+    <string name="entry_sheet_save">Save</string>
+    <string name="entry_sheet_dismiss">Cancel</string>
+    <string name="entry_amount_label">Amount</string>
+    <string name="entry_amount_placeholder">0</string>
+    <string name="dashboard_net_worth_label">Net worth</string>
+    <string name="dashboard_awaits_first_account">Add your first account to see your net worth here.</string>
+    <string name="insights_awaiting_data">Trends appear here once you have recorded entries.</string>
+    <string name="more_accounts">Accounts</string>
+    <string name="more_settings">Settings</string>
+    <string name="tab_state_proof">%1$d taps kept alive across switches</string>
+    <string name="tab_state_proof_tap">Tap me</string>
 </resources>

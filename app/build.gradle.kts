@@ -1,14 +1,19 @@
-// app — the navigation shell (APPLICATION_STRUCTURE.md). For Track 0 this
-// carries the Compose ledger-scrolling prototype (backlog 0.2); navigation,
-// DI wiring and build variants arrive with Track 2.1.
+// app — the navigation shell (APPLICATION_STRUCTURE.md). Track 0 carried
+// the Compose ledger-scrolling prototype (backlog 0.2); Track 2.1 adds the
+// real four-tab shell, central hero-add action and Hilt wiring
+// (backlog 2.1). The prototype screen remains as the Ledger tab's content
+// until Track 3 replaces it with the production ledger.
 //
-// Kotlin comes from AGP 9's built-in Kotlin support (the KGP version is the
-// one pinned at the root build). Option A (no INTERNET permission) applies
-// from the first commit: this module never declares network permissions and
-// CI audits the merged manifest.
+// Kotlin comes from AGP 9's built-in Kotlin support (KGP 2.2.10); Hilt runs
+// via KSP (kapt is incompatible with built-in Kotlin — see the version
+// catalog note). Option A (no INTERNET permission) applies from the first
+// commit: this module never declares network permissions and CI audits the
+// merged manifest.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -22,6 +27,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -49,19 +56,30 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
-}
-
 dependencies {
     implementation(project(":core:designsystem"))
+    implementation(project(":core:database"))
+    implementation(project(":core:domain"))
+    implementation(libs.sqldelight.runtime)
+    implementation(libs.sqldelight.android.driver)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons)
     implementation(libs.activity.compose)
+    implementation(libs.navigation.compose)
+    implementation(libs.hilt.android)
+    implementation(libs.hilt.navigation.compose)
+    implementation(libs.kotlinx.collections.immutable)
+    ksp(libs.hilt.compiler)
 
     testImplementation(libs.kotlin.test.junit)
+
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

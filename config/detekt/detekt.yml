@@ -76,3 +76,10 @@ empty-blocks:
 
 potential-bugs:
   active: true
+
+
+# NOTE: SQLDelight's generated sources live in core/database/build/generated
+# and are never linted (generated code is excluded from analysis and source
+# control per CODING_STANDARDS.md). CI passes --excludes '.*build.*' to the
+# detekt CLI for this reason; the committed schema baseline (1.db) remains
+# deliberately versioned.

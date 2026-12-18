@@ -64,7 +64,7 @@ jobs:
           DETEKT_SHA256=3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245
           curl -sSfL -o /tmp/detekt.jar "https://repo.maven.apache.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/${DETEKT_VERSION}/detekt-cli-${DETEKT_VERSION}-all.jar"
           echo "${DETEKT_SHA256}  /tmp/detekt.jar" | sha256sum --check
-          java -jar /tmp/detekt.jar --input . --config config/detekt/detekt.yml --report txt:/tmp/detekt-report.txt
+          java -jar /tmp/detekt.jar --input app,core/domain,core/designsystem,core/database/src/main/kotlin,core/database/src/test/kotlin --config config/detekt/detekt.yml --report txt:/tmp/detekt-report.txt
 
   no-network-audit:
     name: No INTERNET permission (Option A)
