@@ -144,10 +144,12 @@ jobs:
             echo "::error::Network permission declared in source — Option A forbids it"
             exit 1
           fi
+          # MAIN sources only: test sources assert on these markers as
+          # string literals (NoEgressTest) and carry no runtime capability.
           if grep -rIn --include="*.kt" \
               -e "java.net.Socket" -e "java.net.URL" -e "java.net.HttpURLConnection" \
               -e "okhttp3" -e "retrofit2" -e "android.net.ConnectivityManager" \
-              app/src core 2>/dev/null; then
+              app/src/main core/*/src/main 2>/dev/null; then
             echo "::error::Network-capable API in source — Option A forbids it"
             exit 1
           fi

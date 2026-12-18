@@ -1,12 +1,7 @@
 package io.github.helloadityadev.richyrich.app.privacy
 
-import java.net.InetAddress
-import java.net.Socket
-import java.net.SocketPermission
-import java.security.Permission
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -24,31 +19,6 @@ import kotlin.test.assertTrue
  * (SECURITY_AND_PRIVACY.md, D-014).
  */
 class NoEgressTest {
-    /** A SecurityManager that denies every socket/connect permission. */
-    private class DenyNetworkSecurityManager : SecurityManager() {
-        override fun checkPermission(perm: Permission?) {
-            if (perm is SocketPermission && perm.name != "listen") {
-                throw SecurityException("network egress attempted: ${perm.name} ${perm.actions}")
-            }
-            if (perm is java.net.NetPermission || perm is java.net.SocketPermission) {
-                throw SecurityException("network capability attempted: ${perm.name}")
-            }
-        }
-
-        override fun checkConnect(
-            host: String,
-            port: Int,
-        ): Unit = throw SecurityException("network connect attempted: $host:$port")
-
-        override fun checkConnect(
-            host: String,
-            port: Int,
-            context: Any?,
-        ) {
-            checkConnect(host, port)
-        }
-    }
-
     @Test
     fun `the app holds no path that could open a socket - sources carry no network APIs`() {
         // JDK 21 disabled SecurityManager (throws UOE), so the egress
