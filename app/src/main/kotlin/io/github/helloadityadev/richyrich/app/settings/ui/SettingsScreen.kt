@@ -460,6 +460,15 @@ private fun DataSection(
             modifier = Modifier.fillMaxWidth().padding(horizontal = RRSpacing.Lg, vertical = RRSpacing.Xs),
         )
 
+        // S-014: CSV export → SAF "create document" picker → completion
+        // summary (row count + bytes). Cancellation is inert (no callback
+        // with a null-less contract); a failed write surfaces as an error.
+        CsvExportSection(
+            viewModel = viewModel,
+            busy = data.busy,
+            summary = data.csvExportSummary,
+        )
+
         data.restorePreview?.let { preview ->
             val header = preview.header
             RRCard(modifier = Modifier.fillMaxWidth().padding(RRSpacing.Lg)) {
@@ -578,6 +587,35 @@ private fun DataSection(
 }
 
 // ---------------------------------------------------------------- section E
+
+/** S-014: the CSV-export row (SAF create-document + completion summary). */
+@Composable
+private fun CsvExportSection(
+    viewModel: SettingsViewModel,
+    busy: Boolean,
+    summary: SettingsViewModel.DataState.CsvExportSummary?,
+) {
+    val csvLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("text/csv"),
+        ) { uri ->
+            if (uri != null) viewModel.exportCsv(uri)
+        }
+    RRPrimaryButton(
+        text = stringResource(R.string.data_csv_export),
+        onClick = { csvLauncher.launch("richy-rich-ledger.csv") },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = RRSpacing.Lg, vertical = RRSpacing.Xs),
+        enabled = !busy,
+    )
+    summary?.let { s ->
+        Text(
+            text = stringResource(R.string.data_csv_export_done, s.rows, s.bytes),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = RRSpacing.Lg, vertical = RRSpacing.Xs),
+        )
+    }
+}
 
 @Composable
 private fun BehaviourSection() {

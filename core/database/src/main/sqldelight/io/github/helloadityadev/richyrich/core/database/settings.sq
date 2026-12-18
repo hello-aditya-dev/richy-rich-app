@@ -12,6 +12,10 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.upd
 
 selectSetting:
 SELECT value FROM settings WHERE key = ?;
+
+-- S-014: book-scoped settings travel with the backup (export path).
+selectAllSettings:
+SELECT * FROM settings ORDER BY key;
 -- Track 2.5: restore wipe.
 deleteAll:
 DELETE FROM settings;

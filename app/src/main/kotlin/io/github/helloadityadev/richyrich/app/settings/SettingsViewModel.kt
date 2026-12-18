@@ -62,11 +62,19 @@ class SettingsViewModel
             val restorePreview: RestorePreview? = null,
             val integrityResults: List<IntegritySelfCheck.Result>? = null,
             val error: String? = null,
+            /** S-014: the CSV export completion summary (null = no export yet). */
+            val csvExportSummary: CsvExportSummary? = null,
         ) {
             data class RestorePreview(
                 val header: BackupHeader,
                 val bytes: ByteArray,
                 val snapshotJson: String? = null, // set after passphrase verification
+            )
+
+            /** Row count + byte size of a finished CSV export (never truncated silently). */
+            data class CsvExportSummary(
+                val rows: Int,
+                val bytes: Int,
             )
         }
 
@@ -90,6 +98,39 @@ class SettingsViewModel
                 if (ok) settings.recordBackupCompleted()
                 _dataState.value =
                     _dataState.value.copy(busy = false, backupDone = ok, error = if (ok) null else "backup failed")
+            }
+        }
+
+        /**
+         * S-014: CSV export of the whole book to the user-picked SAF
+         * location (schema v2 — docs/features/CSV_EXPORT_CONTRACT.md).
+         * Success reports the exact row count and byte size; a cancelled
+         * picker never reaches here, and a failed write reports failure
+         * (never false success — a truncated file must not be reported
+         * complete).
+         */
+        fun exportCsv(uri: Uri) {
+            viewModelScope.launch {
+                _dataState.value = _dataState.value.copy(busy = true, error = null, csvExportSummary = null)
+                val result =
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val bytes = backup.csvExportBytes()
+                            val written = backup.writeToUri(uri, bytes)
+                            if (written) bytes else null
+                        }.getOrNull()
+                    }
+                _dataState.value =
+                    if (result == null) {
+                        _dataState.value.copy(busy = false, error = "CSV export failed — nothing was written.")
+                    } else {
+                        // Data rows = CRLF-terminated lines minus the header line.
+                        val dataRows = result.toString(Charsets.UTF_8).count { it == '\n' } - 1
+                        _dataState.value.copy(
+                            busy = false,
+                            csvExportSummary = DataState.CsvExportSummary(rows = dataRows, bytes = result.size),
+                        )
+                    }
             }
         }
 

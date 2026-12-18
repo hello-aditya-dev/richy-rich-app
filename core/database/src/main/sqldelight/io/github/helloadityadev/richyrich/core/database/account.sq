@@ -70,6 +70,11 @@ UPDATE account SET sort_order = ?, updated_at = ? WHERE id = ?;
 markMergedInto:
 UPDATE account SET subtype = ?, archived_at = ?, updated_at = ? WHERE id = ?;
 
+-- S-014: restore-path merge-marker rewrite (payload name form → id form)
+-- without touching archived_at (the archive timestamp is written separately).
+updateAccountSubtype:
+UPDATE account SET subtype = ?, updated_at = ? WHERE id = ?;
+
 selectMergedSourceIds:
 SELECT id FROM account WHERE subtype LIKE 'merged_into:%';
 

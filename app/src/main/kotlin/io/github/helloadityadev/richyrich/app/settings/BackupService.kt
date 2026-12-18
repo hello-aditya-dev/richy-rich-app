@@ -30,7 +30,7 @@ class BackupService(
     private val context: Context,
     private val repo: JournalRepository,
 ) {
-    /** Export the live journal through the pure domain engine's snapshot form. */
+    /** Export the live journal through the pure domain engine's snapshot form (S-014: with the full v1.1 metadata). */
     fun snapshotJson(): String {
         val journal = Journal(baseCurrency())
         repo.accountRows().forEach { row ->
@@ -68,11 +68,43 @@ class BackupService(
             val key = t.idempotencyKey
             if (key != null) journal.byKey[key] = txn
         }
+        // S-014: the metadata extension — account hierarchy/merge/archive/
+        // sort, the payee directory, the tag vocabulary + assignments and
+        // book-scoped settings all ride the same container.
+        val accountMetadata =
+            repo.accountMetadataRows().mapValues { (_, m) ->
+                io.github.helloadityadev.richyrich.core.database.repo.JournalRepository.AccountBackupMetadata(
+                    subtype = m.subtype,
+                    parentName = m.parentName,
+                    archivedAt = m.archivedAt,
+                    sortOrder = m.sortOrder,
+                    icon = m.icon,
+                    color = m.color,
+                )
+            }
+        val metadata =
+            io.github.helloadityadev.richyrich.core.backup.BackupPayloadCodec.Metadata(
+                payees = repo.payeeNames(),
+                tags = repo.tagNames(),
+                txnTags = repo.tagsByTxnGuid(),
+                settings = repo.bookSettings(),
+                txnPayees = repo.payeesByTxnGuid(),
+            )
         return io.github.helloadityadev.richyrich.core.backup.BackupPayloadCodec
-            .encode(journal.export())
+            .encode(journal.export(), metadata, accountMetadata)
     }
 
     fun baseCurrency(): String = repo.setting(SettingsRepository.KEY_BASE_CURRENCY) ?: "INR"
+
+    /**
+     * S-014: the whole book as a CSV v2 byte array (the export contract
+     * lives in app/book/CsvExport.kt; this is the service seam the
+     * Settings VM calls, on the same repository the backup uses).
+     */
+    fun csvExportBytes(): ByteArray =
+        io.github.helloadityadev.richyrich.app.book.CsvExport
+            .exportBook(repo)
+            .toByteArray(Charsets.UTF_8)
 
     fun counts(): BackupHeader.BackupCounts =
         BackupHeader.BackupCounts(
@@ -114,13 +146,27 @@ class BackupService(
      * book is rebuilt beside the current one in a scratch database, then
      * swapped in a single rename. Any failure leaves the current book
      * untouched.
+     *
+     * S-014: restores the v1.1 metadata when present (hierarchy, merge
+     * markers, tags, payees, book-scoped settings); a v1.0 payload
+     * restores exactly like before.
      */
     fun applyRestore(snapshotJson: String): Boolean {
-        val snapshot =
+        val decoded =
             io.github.helloadityadev.richyrich.core.backup.BackupPayloadCodec
-                .decode(snapshotJson)
-        val journal = Journal.import(snapshot)
-        return repo.rebuildFromJournal(journal)
+                .decodeFull(snapshotJson)
+        val journal = Journal.import(decoded.snapshot)
+        return repo.rebuildFromSnapshot(
+            journal,
+            io.github.helloadityadev.richyrich.core.database.repo.JournalRepository.BackupMetadata(
+                accountMetadata = decoded.accountMetadata,
+                payees = decoded.payees,
+                tags = decoded.tags,
+                txnTags = decoded.txnTags,
+                txnPayees = decoded.txnPayees,
+                settings = decoded.settings,
+            ),
+        )
     }
 
     // -- SAF streaming -----------------------------------------------------------

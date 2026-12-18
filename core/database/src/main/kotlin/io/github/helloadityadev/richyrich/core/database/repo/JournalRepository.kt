@@ -590,6 +590,175 @@ class JournalRepository(
         val currencyCode: String,
     )
 
+    // -- S-014: backup metadata export (the v1.1 payload fields) ------------
+
+    /** Every account with its S-013/S-014 metadata (hierarchy, merge, archive, sort). */
+    fun accountMetadataRows(): Map<String, AccountMetadataExport> =
+        db.accountQueries
+            .selectAllAccounts()
+            .executeAsList()
+            .associate { row ->
+                row.name to
+                    AccountMetadataExport(
+                        // The payload carries merge markers by TARGET NAME
+                        // (storage ids are freshly allocated on restore).
+                        subtype = row.subtype?.let { translateMergeMarkerToPayload(it) },
+                        parentName =
+                            row.parent_id?.let { pid ->
+                                db.accountQueries
+                                    .selectAccountById(pid)
+                                    .executeAsOneOrNull()
+                                    ?.name
+                            },
+                        archivedAt = row.archived_at,
+                        sortOrder = row.sort_order,
+                        icon = row.icon,
+                        color = row.color,
+                    )
+            }
+
+    /**
+     * S-014: `merged_into:<id>` in the database → `merged_into:<name>` in
+     * the backup payload (ids are not stable across restore; names are
+     * the payload's reference form, as for parents and postings).
+     */
+    private fun translateMergeMarkerToPayload(subtype: String): String {
+        if (!subtype.startsWith(MERGE_SUBTYPE_PREFIX)) return subtype
+        val targetId = subtype.removePrefix(MERGE_SUBTYPE_PREFIX).toLongOrNull() ?: return subtype
+        val targetName =
+            db.accountQueries
+                .selectAccountById(targetId)
+                .executeAsOneOrNull()
+                ?.name ?: return subtype
+        return "$MERGE_SUBTYPE_PREFIX$targetName"
+    }
+
+    /** The inverse translation for restore: name form → id form. */
+    private fun translateMergeMarkerFromPayload(subtype: String): String {
+        if (!subtype.startsWith(MERGE_SUBTYPE_PREFIX)) return subtype
+        val targetName = subtype.removePrefix(MERGE_SUBTYPE_PREFIX)
+        val targetId =
+            db.accountQueries
+                .selectAccountByName(targetName)
+                .executeAsOneOrNull()
+                ?.id
+        return if (targetId != null) "$MERGE_SUBTYPE_PREFIX$targetId" else subtype
+    }
+
+    /** The export shape of one account's metadata (names, not storage ids). */
+    data class AccountMetadataExport(
+        val subtype: String?,
+        val parentName: String?,
+        val archivedAt: Long?,
+        val sortOrder: Long,
+        val icon: String?,
+        val color: String?,
+    )
+
+    /**
+     * S-014 v1.1: per-account metadata in backup-payload form (shared by
+     * the codec's encode and this repository's restore). Defined here —
+     * core:backup depends on core:database, not the other way round.
+     */
+    data class AccountBackupMetadata(
+        val subtype: String? = null,
+        val parentName: String? = null,
+        val archivedAt: Long? = null,
+        val sortOrder: Long = 0,
+        val icon: String? = null,
+        val color: String? = null,
+    )
+
+    /** The payee directory (ordered by name for a deterministic payload). */
+    fun payeeNames(): List<String> =
+        db.payeeQueries
+            .selectAllPayees()
+            .executeAsList()
+            .map { it.name }
+
+    /** The tag vocabulary (ordered by name for a deterministic payload). */
+    fun tagNames(): List<String> =
+        db.tagQueries
+            .selectAllTags()
+            .executeAsList()
+            .map { it.name }
+
+    /** Every txn→tag assignment keyed by txn GUID (the join table's export form). */
+    fun tagsByTxnGuid(): Map<String, List<String>> {
+        val txnIdToGuid =
+            db.txnQueries
+                .selectAllTxnsOrdered()
+                .executeAsList()
+                .associate { it.id to it.guid }
+        val byTxn = HashMap<Long, MutableList<String>>()
+        db.tagQueries.selectAllTags().executeAsList().forEach { tag ->
+            db.tagQueries.selectTxnIdsForTag(tag.id).executeAsList().forEach { txnId ->
+                val guid = txnIdToGuid[txnId] ?: return@forEach
+                byTxn.getOrPut(txnId) { mutableListOf() }.add(tag.name)
+            }
+        }
+        return byTxn
+            .mapKeys { (id, _) -> txnIdToGuid[id]!! }
+            .mapValues { (_, names) -> names.sorted() }
+    }
+
+    /** Every txn→payee link keyed by txn GUID. */
+    fun payeesByTxnGuid(): Map<String, String> =
+        db.txnQueries
+            .selectTxnGuidPayeeName()
+            .executeAsList()
+            .associate { it.guid to it.payee_name }
+
+    /** Book-scoped settings for the backup: `book.*` + `recurring.v1.*` (device-scoped keys stay out). */
+    fun bookSettings(): Map<String, String> =
+        db.settingsQueries
+            .selectAllSettings()
+            .executeAsList()
+            .filter { it.key.startsWith("book.") || it.key.startsWith("recurring.v1.") }
+            .associate { it.key to it.value_ }
+
+    // -- S-014: CSV export support (posting-grain rows + txn metadata) ----
+
+    /** One txn's export row by database id (the CSV attaches txn metadata to posting rows). */
+    fun txnRowById(id: Long): TxnRow? =
+        db.txnQueries.selectTxnById(id).executeAsOneOrNull()?.let { row ->
+            TxnRow(
+                id = row.id,
+                guid = row.guid,
+                dateLocal = row.date_local,
+                status = row.status,
+                txnType = row.txn_type,
+                idempotencyKey = row.idempotency_key,
+                note = row.note,
+                voidReason = row.void_reason,
+                seq = row.id.toInt(),
+                reversesGuid = row.reverses_txn_id?.let { guidFor(it) },
+                refundsGuid = row.refund_of_txn_id?.let { guidFor(it) },
+                supersedesGuid = row.supersedes_txn_id?.let { guidFor(it) },
+            )
+        }
+
+    /** Account id → type (the CSV carries the posting's account class). */
+    fun accountTypesById(): Map<Long, String> =
+        db.accountQueries
+            .selectAllAccounts()
+            .executeAsList()
+            .associate { it.id to it.type }
+
+    /**
+     * The txn's category: the income/expense account among its postings
+     * (D-012 — the category IS an account). Null when the entry touches
+     * none (e.g. a plain transfer between two asset accounts).
+     */
+    fun categoryNameForTxn(txnId: Long): String? =
+        db.postingQueries
+            .selectPostingsForTxn(txnId)
+            .executeAsList()
+            .mapNotNull { p ->
+                db.accountQueries.selectAccountById(p.account_id).executeAsOneOrNull()
+            }.firstOrNull { it.type == "income" || it.type == "expense" }
+            ?.name
+
     /** Posted-txn rows in ledger order, link guids resolved. */
     fun postedTxnRows(): List<TxnRow> =
         db.txnQueries
@@ -674,12 +843,51 @@ class JournalRepository(
      * wiped and repopulated, or nothing changes at all. Any failure
      * rolls back and leaves the current book byte-identical
      * (BACKUP_AND_RESTORATION.md § 2 step 4, INV-4 applied at restore).
+     *
+     * S-014: v1 payload restore (no metadata) — delegates to
+     * [rebuildFromSnapshot] with empty metadata.
      */
     fun rebuildFromJournal(journal: io.github.helloadityadev.richyrich.domain.engine.Journal): Boolean =
+        rebuildFromSnapshot(
+            journal,
+            BackupMetadata(),
+        )
+
+    /**
+     * S-014 v1.1: the restore-side metadata bundle. All fields optional —
+     * a v1.0 payload produces empty metadata and the v1 behaviour (no
+     * merge markers, tags, payees or settings carry-over).
+     */
+    data class BackupMetadata(
+        val accountMetadata: Map<String, AccountBackupMetadata> = emptyMap(),
+        val payees: List<String> = emptyList(),
+        val tags: List<String> = emptyList(),
+        val txnTags: Map<String, List<String>> = emptyMap(),
+        val txnPayees: Map<String, String> = emptyMap(),
+        val settings: Map<String, String> = emptyMap(),
+    )
+
+    /**
+     * ATOMIC restore with S-014 metadata (payload v1.1): one transaction
+     * wipes and rebuilds every table — accounts WITH hierarchy/merge/
+     * archive/sort metadata, txns WITH reverses/refunds/supersedes links
+     * and payee links, the tag vocabulary and txn_tag joins, book-scoped
+     * settings — then rebuilds the FTS index from the final state. Any
+     * failure rolls back completely; the existing book is untouched.
+     *
+     * Restore order (parents before children; headers before links):
+     * currencies → accounts(+metadata) → payees → tags → txn headers →
+     * link + payee backfill → txn_tag joins → postings + events →
+     * settings → FTS rebuild.
+     */
+    fun rebuildFromSnapshot(
+        journal: io.github.helloadityadev.richyrich.domain.engine.Journal,
+        metadata: BackupMetadata,
+    ): Boolean =
         try {
             db.transactionWithResult {
                 wipeAllTables()
-                // currencies first (accounts reference them), settings last.
+                // currencies first (accounts reference them).
                 journal.accounts.values.forEach { a ->
                     val currency = Currencies.forCode(a.currency)
                     db.currencyQueries.insertCurrency(
@@ -689,6 +897,90 @@ class JournalRepository(
                         name = currency.name,
                     )
                 }
+                // accounts + metadata, PARENTS FIRST (self-referencing FK):
+                // roots (or GUIDs whose parent is absent — v1 snapshots had
+                // no hierarchy) before children.
+                val accountsByName = HashMap<String, Long>()
+                val metadataByName = metadata.accountMetadata
+                val pending = journal.accounts.values.toMutableList()
+                var guard = 0
+                while (pending.isNotEmpty()) {
+                    val progressed =
+                        pending.removeAll { a ->
+                            val parentName = metadataByName[a.name]?.parentName
+                            if (parentName == null || accountsByName.containsKey(parentName)) {
+                                val m = metadataByName[a.name]
+                                val now = clock()
+                                db.accountQueries.insertAccount(
+                                    name = a.name,
+                                    type = a.type.name.lowercase(),
+                                    subtype = m?.subtype,
+                                    currency_code = a.currency,
+                                    parent_id = parentName?.let { accountsByName[it] },
+                                    icon = m?.icon,
+                                    color = m?.color,
+                                    sort_order = m?.sortOrder ?: 0L,
+                                    created_at = now,
+                                    updated_at = now,
+                                )
+                                accountsByName[a.name] = db.accountQueries.lastInsertRowId().executeAsOne()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    if (!progressed) {
+                        // A parent name that never appears as an account:
+                        // treat as root rather than fail the restore (the
+                        // payload's account list is the authority).
+                        val a = pending.removeAt(0)
+                        val m = metadataByName[a.name]
+                        val now = clock()
+                        db.accountQueries.insertAccount(
+                            name = a.name,
+                            type = a.type.name.lowercase(),
+                            subtype = m?.subtype,
+                            currency_code = a.currency,
+                            parent_id = null,
+                            icon = m?.icon,
+                            color = m?.color,
+                            sort_order = m?.sortOrder ?: 0L,
+                            created_at = now,
+                            updated_at = now,
+                        )
+                        accountsByName[a.name] = db.accountQueries.lastInsertRowId().executeAsOne()
+                    }
+                    if (++guard > 10_000) return@transactionWithResult false
+                }
+                // archived_at + merge-marker translation AFTER the accounts
+                // exist (archive is an UPDATE; the payload's name-form
+                // marker resolves against the freshly allocated ids).
+                metadataByName.forEach { (name, m) ->
+                    accountsByName[name]?.let { id ->
+                        if (m.archivedAt != null) {
+                            db.accountQueries.archiveAccount(m.archivedAt, clock(), id)
+                        }
+                        if (m.subtype != null) {
+                            val marker = translateMergeMarkerFromPayload(m.subtype)
+                            if (marker != m.subtype) {
+                                db.accountQueries.updateAccountSubtype(marker, clock(), id)
+                            }
+                        }
+                    }
+                }
+                // payee directory (before txn payee links).
+                val payeeIds = HashMap<String, Long>()
+                metadata.payees.forEach { name ->
+                    db.payeeQueries.insertPayee(name)
+                    payeeIds[name] = db.payeeQueries.lastInsertRowId().executeAsOne()
+                }
+                // tag vocabulary (before txn_tag joins).
+                val tagIds = HashMap<String, Long>()
+                metadata.tags.forEach { name ->
+                    db.tagQueries.insertTag(name)
+                    tagIds[name] = db.tagQueries.lastInsertRowId().executeAsOne()
+                }
+                // txn headers first (links may be forward references).
                 journal.txns.forEach { t ->
                     db.txnQueries.insertTxn(
                         guid = t.guid,
@@ -708,31 +1000,38 @@ class JournalRepository(
                         updated_at = clock(),
                     )
                 }
-                // accounts + postings now that txn ids exist.
-                journal.accounts.values.forEach { a ->
-                    db.accountQueries.insertAccount(
-                        name = a.name,
-                        type = a.type.name.lowercase(),
-                        subtype = null,
-                        currency_code = a.currency,
-                        parent_id = null,
-                        icon = null,
-                        color = null,
-                        sort_order = 0,
-                        created_at = clock(),
-                        updated_at = clock(),
-                    )
-                }
-                val accountIds =
-                    db.accountQueries
-                        .selectAllAccounts()
-                        .executeAsList()
-                        .associate { it.name to it.id }
                 val txnIdByGuid =
                     db.txnQueries
                         .selectAllTxnsOrdered()
                         .executeAsList()
                         .associate { it.guid to it.id }
+                // link + payee backfill now that every guid has an id.
+                journal.txns.forEach { t ->
+                    val reversesId = t.reverses?.let { txnIdByGuid[it] }
+                    val refundsId = t.refunds?.let { txnIdByGuid[it] }
+                    val supersedesId = t.supersedes?.let { txnIdByGuid[it] }
+                    val payeeId = metadata.txnPayees[t.guid]?.let { payeeIds[it] }
+                    if (reversesId != null || refundsId != null || supersedesId != null || payeeId != null) {
+                        db.txnQueries.updateTxnLinks(
+                            reverses_txn_id = reversesId,
+                            refund_of_txn_id = refundsId,
+                            supersedes_txn_id = supersedesId,
+                            guid = t.guid,
+                        )
+                        if (payeeId != null) {
+                            db.txnQueries.updateTxnPayee(payeeId, t.guid)
+                        }
+                    }
+                }
+                // txn_tag joins.
+                metadata.txnTags.forEach { (guid, names) ->
+                    val txnId = txnIdByGuid[guid] ?: return@forEach
+                    names.forEach { name ->
+                        val tagId = tagIds[name] ?: return@forEach
+                        db.tagQueries.insertTxnTagIfAbsent(txnId, tagId)
+                    }
+                }
+                // postings + regenerated events.
                 journal.txns.forEach { t ->
                     val txnId =
                         txnIdByGuid[t.guid]
@@ -741,7 +1040,7 @@ class JournalRepository(
                         db.postingQueries.insertPosting(
                             txn_id = txnId,
                             account_id =
-                                accountIds[p.account]
+                                accountsByName[p.account]
                                     ?: throw IllegalArgumentException("restore failed: unknown account ${p.account}"),
                             side = p.side.name.lowercase(),
                             amount_minor = p.amountNative,
@@ -760,11 +1059,15 @@ class JournalRepository(
                         payload_json = "{}",
                     )
                 }
+                // book-scoped settings (base currency first for determinism).
                 db.settingsQueries.upsertSetting(
                     key = "book.base_currency",
                     value_ = journal.baseCurrency,
                     updated_at = clock(),
                 )
+                metadata.settings.forEach { (key, value) ->
+                    db.settingsQueries.upsertSetting(key, value, clock())
+                }
                 rebuildSearchIndex()
                 true
             }
@@ -837,6 +1140,8 @@ class JournalRepository(
     private fun wipeAllTables() {
         db.postingQueries.restoreWipeGuardOff()
         db.postingQueries.restoreWipeGuardOff2()
+        db.postingQueries.restoreWipeGuardOff3()
+        db.postingQueries.restoreWipeGuardOff4()
         db.postingQueries.restoreWipeDeleteAll()
         db.postingQueries.restoreWipeGuardOnUpdate()
         db.postingQueries.restoreWipeGuardOnDelete()

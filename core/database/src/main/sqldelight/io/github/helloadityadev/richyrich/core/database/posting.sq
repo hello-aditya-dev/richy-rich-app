@@ -100,14 +100,23 @@ ORDER BY p.txn_id, p.sort_order, p.id;
 -- Track 2.5: the authorized restore wipe. The INV-7 delete trigger guards
 -- ROUTINE mutations; a VERIFIED full-book restore is the one legitimate
 -- replacement path (BACKUP_AND_RESTORATION.md § 2 step 4, user-confirmed).
--- SQLite offers no per-statement trigger bypass, so the wipe runs as three
+-- SQLite offers no per-statement trigger bypass, so the wipe runs as
 -- generated statements inside the restore transaction: guard-off, delete,
 -- guard-on (identical DDL). Any failure rolls the whole restore back.
+-- S-014: guard-off drops BOTH the original and the restore-scoped trigger
+-- names — after a first restore the _restore-named guards exist, and a
+-- second restore must be able to wipe again (repeated-restore idempotency).
 restoreWipeGuardOff:
 DROP TRIGGER IF EXISTS posting_immutable_delete;
 
 restoreWipeGuardOff2:
 DROP TRIGGER IF EXISTS posting_immutable_update;
+
+restoreWipeGuardOff3:
+DROP TRIGGER IF EXISTS posting_immutable_delete_restore;
+
+restoreWipeGuardOff4:
+DROP TRIGGER IF EXISTS posting_immutable_update_restore;
 
 restoreWipeDeleteAll:
 DELETE FROM posting;

@@ -54,6 +54,23 @@ SELECT * FROM txn ORDER BY date_local, id;
 
 selectTxnDateRange:
 SELECT MIN(date_local) AS first_date, MAX(date_local) AS last_date FROM txn;
+
+-- S-014: two-pass restore link resolution. Headers insert first (links
+-- null — a forward reference may not exist yet); this pass backfills the
+-- reverses/refunds/supersedes ids now that every GUID is present.
+updateTxnLinks:
+UPDATE txn SET reverses_txn_id = ?, refund_of_txn_id = ?, supersedes_txn_id = ?
+WHERE guid = ?;
+
+-- S-014: payee link backfill (same two-pass reason).
+updateTxnPayee:
+UPDATE txn SET payee_id = ? WHERE guid = ?;
+
+-- S-014: full-journal export of the txn payee link (name, not id).
+selectTxnGuidPayeeName:
+SELECT txn.guid AS guid, payee.name AS payee_name
+FROM txn JOIN payee ON payee.id = txn.payee_id
+ORDER BY txn.guid;
 -- Track 2.5: restore wipe.
 deleteAll:
 DELETE FROM txn;
