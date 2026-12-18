@@ -49,12 +49,18 @@ object DatabaseModule {
         val keyManager = DatabaseKeyManager(context)
         val key = keyManager.databaseKey()
         migrateLegacyPlaintextDatabase(context, key)
-        return AndroidSqliteDriver(
-            schema = RichyRichDatabase.Schema,
-            context = context,
-            name = DATABASE_NAME,
-            factory = SupportOpenHelperFactory(key),
-        )
+        val driver =
+            AndroidSqliteDriver(
+                schema = RichyRichDatabase.Schema,
+                context = context,
+                name = DATABASE_NAME,
+                factory = SupportOpenHelperFactory(key),
+            )
+        // S-011 Sprint 1: books created before FTS population (S-010)
+        // get their search index backfilled at open — divergence detection
+        // is idempotent and self-healing, in one transaction.
+        JournalRepository(RichyRichDatabase(driver), driver).ensureSearchIndexBackfilled()
+        return driver
     }
 
     @Provides

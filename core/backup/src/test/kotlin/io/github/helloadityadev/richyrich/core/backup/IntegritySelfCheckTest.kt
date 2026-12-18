@@ -35,7 +35,7 @@ class IntegritySelfCheckTest {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         db = RichyRichDatabase(driver)
         RichyRichDatabase.Schema.create(driver)
-        repo = JournalRepository(db)
+        repo = JournalRepository(db, driver)
         repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
         listOf(
             "Assets:Cash" to "asset",

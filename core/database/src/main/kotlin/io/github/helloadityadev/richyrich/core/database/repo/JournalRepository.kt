@@ -659,6 +659,28 @@ class JournalRepository(
         }
 
     /**
+     * S-011 Sprint 1 — upgrade/backfill gate, called once at database
+     * open. Books created before FTS population (S-010) have journal rows
+     * but an empty index; this check heals that divergence exactly once
+     * and also self-heals any future drift (a crash mid-rebuild retries
+     * on the next launch). Divergence detection doubles as the version
+     * marker: posted-txn count == index row count means no work to do,
+     * so the common path is a single COUNT per launch.
+     */
+    fun ensureSearchIndexBackfilled() {
+        val postedTxns = db.txnQueries.countTxns().executeAsOne()
+        val indexedRows = db.search_indexQueries.countIndexRows().executeAsOne()
+        if (postedTxns == indexedRows) return
+        db.transaction {
+            // Re-check inside the transaction: another writer may have
+            // completed the backfill concurrently on this same connection.
+            val nowPosted = db.txnQueries.countTxns().executeAsOne()
+            val nowIndexed = db.search_indexQueries.countIndexRows().executeAsOne()
+            if (nowPosted != nowIndexed) rebuildSearchIndex()
+        }
+    }
+
+    /**
      * S-010 Sprint 1: full index rebuild — used by restore and any future
      * migration. Contentless FTS5 has no stored content to preserve, so
      * the rebuild is `delete-all` + one insert per posted txn, INSIDE the

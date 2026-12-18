@@ -38,7 +38,7 @@ class EncryptedDatabaseTest {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         val db = RichyRichDatabase(driver)
         RichyRichDatabase.Schema.create(driver)
-        val repo = JournalRepository(db)
+        val repo = JournalRepository(db, driver)
         repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
         repo.setSetting("book.base_currency", "INR")
         repo.addAccount("Assets:Cash", "asset", null, "INR")
@@ -80,7 +80,7 @@ class EncryptedDatabaseTest {
         // And the reopened file is a working SQLite journal with the same rows.
         val driver = JdbcSqliteDriver("jdbc:sqlite:${target.absolutePath}")
         val db = RichyRichDatabase(driver)
-        val repo = JournalRepository(db)
+        val repo = JournalRepository(db, driver)
         assertEquals(2L, repo.accountCount())
         assertEquals(1L, repo.countTxns())
         assertEquals("INR", repo.setting("book.base_currency"))
