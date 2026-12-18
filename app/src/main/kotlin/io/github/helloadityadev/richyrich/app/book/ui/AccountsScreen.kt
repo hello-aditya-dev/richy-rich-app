@@ -91,8 +91,8 @@ private fun AccountRow(account: BookService.AccountView) {
                     .fillMaxWidth()
                     .padding(RRSpacing.Lg)
                     .semantics {
-                        contentDescription =
-                            "${'$'}{account.name}, ${'$'}{typeLabel(account.type)}, balance ${'$'}{formatBalance(account, currency)}"
+                        val desc = "${'$'}{account.name}, ${'$'}{typeLabel(account.type)}"
+                        contentDescription = "${'$'}desc, balance ${'$'}{formatBalance(account, currency)}"
                     },
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
