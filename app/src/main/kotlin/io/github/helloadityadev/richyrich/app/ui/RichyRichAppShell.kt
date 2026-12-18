@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -66,9 +68,12 @@ fun RichyRichAppShell(
     startTab: RRTab = RRTab.HOME,
     tabContent: @Composable (RRTab) -> Unit,
     entrySheet: @Composable (onDismiss: () -> Unit) -> Unit = { _ -> },
+    splitSheet: (@Composable (onDismiss: () -> Unit) -> Unit)? = null,
+    onAddSplit: (() -> Unit)? = null,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(startTab) }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
+    var sheetIsSplit by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f)) {
@@ -85,7 +90,19 @@ fun RichyRichAppShell(
         RRBottomBar(
             selectedTab = selectedTab,
             onTabSelected = { selectedTab = it },
-            onAdd = { sheetOpen = true },
+            onAdd = {
+                sheetIsSplit = false
+                sheetOpen = true
+            },
+            onAddSplit =
+                if (splitSheet != null) {
+                    {
+                        sheetIsSplit = true
+                        sheetOpen = true
+                    }
+                } else {
+                    null
+                },
         )
     }
 
@@ -94,7 +111,11 @@ fun RichyRichAppShell(
             onDismissRequest = { sheetOpen = false },
             shape = RRShape.Large,
         ) {
-            entrySheet { sheetOpen = false }
+            if (sheetIsSplit && splitSheet != null) {
+                splitSheet!! { sheetOpen = false }
+            } else {
+                entrySheet { sheetOpen = false }
+            }
         }
     }
 }
@@ -105,6 +126,7 @@ private fun RRBottomBar(
     selectedTab: RRTab,
     onTabSelected: (RRTab) -> Unit,
     onAdd: () -> Unit,
+    onAddSplit: (() -> Unit)? = null,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -125,6 +147,7 @@ private fun RRBottomBar(
             }
             HeroAddButton(
                 onAdd = onAdd,
+                onLongPress = onAddSplit,
                 modifier =
                     Modifier
                         .align(Alignment.TopCenter)
@@ -188,15 +211,32 @@ private fun RowScope.RRTabItem(
 @Composable
 private fun HeroAddButton(
     onAdd: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    // Tap = single entry; long-press (when splits exist) = split entry.
+    val interaction =
+        androidx.compose.foundation.interaction
+            .MutableInteractionSource()
     FloatingActionButton(
         onClick = onAdd,
         modifier =
             modifier
                 .size(56.dp)
-                .clearAndSetSemantics {
-                    contentDescription = "Add entry"
+                .let { m ->
+                    if (onLongPress != null) {
+                        m
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onLongPress = { onLongPress() },
+                                )
+                            }
+                    } else {
+                        m
+                    }
+                }.clearAndSetSemantics {
+                    contentDescription =
+                        if (onLongPress != null) "Add entry. Long press to split an amount." else "Add entry"
                     role = Role.Button
                 },
         shape = RRShape.Pill,

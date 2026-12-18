@@ -130,6 +130,37 @@
     <string name="first_account_opening">Opening balance</string>
     <string name="first_account_create">Create account</string>
     <string name="first_account_default_name">Cash</string>
+    <string name="txn_detail_title">Transaction</string>
+    <string name="txn_not_found">That entry could not be found.</string>
+    <string name="txn_detail_date">Date</string>
+    <string name="txn_detail_type">Type</string>
+    <string name="txn_detail_note">Note</string>
+    <string name="txn_detail_status">Status</string>
+    <string name="txn_detail_void_reason">Void reason</string>
+    <string name="txn_status_voided">Voided (reversed)</string>
+    <string name="txn_detail_lines">Journal lines</string>
+    <string name="txn_side_debit">Debit (+)</string>
+    <string name="txn_side_credit">Credit (−)</string>
+    <string name="txn_detail_reverses">Reverses</string>
+    <string name="txn_detail_reversed_by">Reversed by</string>
+    <string name="txn_detail_refund_of">Refund of</string>
+    <string name="txn_already_voided">This entry is void; its reversal is in your history.</string>
+    <string name="txn_void_confirm_title">Void this entry?</string>
+    <string name="txn_void_confirm_body">A reversal entry is posted that cancels this one. Your history keeps both, so the audit trail stays complete. Nothing is deleted.</string>
+    <string name="txn_void_confirm_yes">Void entry</string>
+    <string name="txn_void_confirm_no">Keep it</string>
+    <string name="split_title">Split an amount</string>
+    <string name="split_expense">Expense</string>
+    <string name="split_income">Income</string>
+    <string name="split_total_label">Total amount</string>
+    <string name="split_lines_label">Split across</string>
+    <string name="split_line_amount">Amount</string>
+    <string name="split_add_line">Add another line</string>
+    <string name="split_remaining">Remaining to allocate: %1$s</string>
+    <string name="split_fully_allocated">Fully allocated — ready to save</string>
+    <string name="split_save">Save split</string>
 </resources>
+
+
 
 

@@ -118,6 +118,12 @@ class MainActivity : ComponentActivity() {
                                     onDismiss = onDismiss,
                                 )
                             },
+                            splitSheet = { onDismiss ->
+                                io.github.helloadityadev.richyrich.app.book.ui.SplitEntrySheet(
+                                    viewModel = book,
+                                    onDismiss = onDismiss,
+                                )
+                            },
                         )
                     }
                 }

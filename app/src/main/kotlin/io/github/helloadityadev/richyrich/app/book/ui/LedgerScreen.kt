@@ -1,5 +1,6 @@
 package io.github.helloadityadev.richyrich.app.book.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +10,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.helloadityadev.richyrich.R
@@ -30,6 +35,7 @@ import io.github.helloadityadev.richyrich.domain.model.Money
  * running balance — the books, journal-derived, replacing the Track 0
  * 10k-row prototype (the prototype served its performance purpose).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LedgerScreen(
     viewModel: BookViewModel,
@@ -38,6 +44,7 @@ fun LedgerScreen(
     val state by viewModel.state.collectAsState()
     val currency: Currency =
         runCatching { Currencies.forCode(state.baseCurrency) }.getOrNull() ?: Currencies.INR
+    var selectedGuid by rememberSaveable { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier =
@@ -71,10 +78,26 @@ fun LedgerScreen(
             }
         } else {
             items(state.ledger, key = { "${it.txnGuid}-${it.accountId}" }) { row ->
-                LedgerRowCard(row = row, currency = currency)
+                LedgerRowCard(
+                    row = row,
+                    currency = currency,
+                    onClick = { selectedGuid = row.txnGuid },
+                )
             }
         }
         item { Spacer(Modifier.height(RRSpacing.Lg)) }
+    }
+
+    selectedGuid?.let { guid ->
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { selectedGuid = null },
+        ) {
+            TxnDetailSheet(
+                viewModel = viewModel,
+                guid = guid,
+                onDismiss = { selectedGuid = null },
+            )
+        }
     }
 }
 
@@ -83,8 +106,14 @@ fun LedgerScreen(
 internal fun LedgerRowCard(
     row: LedgerRow,
     currency: Currency,
+    onClick: (() -> Unit)? = null,
 ) {
-    RRCard(modifier = Modifier.fillMaxWidth()) {
+    RRCard(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .let { m -> if (onClick != null) m.then(Modifier.clickable(onClick = onClick)) else m },
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(RRSpacing.Lg),
             horizontalArrangement = Arrangement.SpaceBetween,

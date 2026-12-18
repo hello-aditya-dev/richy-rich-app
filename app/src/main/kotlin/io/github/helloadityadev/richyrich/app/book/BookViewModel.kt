@@ -101,6 +101,38 @@ class BookViewModel
                 )
         }
 
+        /** Posts a split transaction (S-009 Slice 1); domain enforces the exact sum. */
+        fun postSplit(
+            type: TxnType,
+            totalMinor: Long,
+            primaryAccount: String,
+            lines: List<SplitEntry.Line>,
+            note: String?,
+            date: LocalDate,
+        ) {
+            book
+                .postSplit(
+                    SplitEntry.Draft(
+                        type = type,
+                        totalMinor = totalMinor,
+                        currency = _state.value.baseCurrency,
+                        primaryAccount = primaryAccount,
+                        lines = lines,
+                        date = date,
+                        note = note,
+                    ),
+                ).fold(
+                    onSuccess = {
+                        _state.value = _state.value.copy(lastAction = "Split saved")
+                        refresh()
+                    },
+                    onFailure = { e ->
+                        _state.value =
+                            _state.value.copy(lastError = e.message ?: "Could not save the split")
+                    },
+                )
+        }
+
         fun voidEntry(
             guid: String,
             reason: String,
@@ -113,6 +145,9 @@ class BookViewModel
                 onFailure = { e -> _state.value = _state.value.copy(lastError = e.message) },
             )
         }
+
+        /** Full detail projection for one transaction (S-009 Slice 2). */
+        fun txnDetail(guid: String): TxnDetail? = TxnDetailBuilder.forGuid(repo, guid)
 
         fun clearMessages() {
             _state.value = _state.value.copy(lastAction = null, lastError = null)

@@ -316,6 +316,29 @@ class BookService(
             Result.failure(e)
         }
 
+    /**
+     * Posts a validated split transaction (S-009 Slice 1): the domain
+     * layer enforces the exact-sum invariant (SplitEntry.validate) BEFORE
+     * anything reaches storage; unknown accounts are refused without
+     * writes; the posting is atomic and idempotent.
+     */
+    fun postSplit(draft: SplitEntry.Draft): Result<Txn> {
+        return try {
+            SplitEntry.validate(draft)
+            val accounts = repo.accountIdsByName()
+            val allAccounts = listOf(draft.primaryAccount) + draft.lines.map { it.account }
+            val unknown = allAccounts.firstOrNull { accounts[it] == null }
+            if (unknown != null) {
+                return Result.failure(IllegalArgumentException("unknown account: $unknown"))
+            }
+            val txn = SplitEntry.toTxn(draft, SplitEntry.idemKey(draft))
+            repo.post(txn, accounts)
+            Result.success(txn)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     // ----------------------------------------------------------- dashboard
 
     fun dashboard(baseCurrency: String): DashboardTotals {
