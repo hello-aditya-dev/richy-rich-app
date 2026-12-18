@@ -19,3 +19,6 @@ VALUES (?, ?, ?, ?, ?);
 
 selectEventsForTxn:
 SELECT * FROM txn_events WHERE txn_id = ? ORDER BY id;
+-- Track 2.5: restore wipe.
+deleteAll:
+DELETE FROM txn_events;

@@ -12,3 +12,6 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.upd
 
 selectSetting:
 SELECT value FROM settings WHERE key = ?;
+-- Track 2.5: restore wipe.
+deleteAll:
+DELETE FROM settings;

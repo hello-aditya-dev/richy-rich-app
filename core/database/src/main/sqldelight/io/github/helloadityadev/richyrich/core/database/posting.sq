@@ -86,3 +86,42 @@ JOIN txn t ON t.id = p.txn_id
 JOIN account a ON a.id = p.account_id
 WHERE t.status = 'posted' AND t.date_local >= ? AND t.date_local <= ?
 GROUP BY a.type;
+
+-- Track 2.5: full-book export — every posting with its account NAME
+-- (the backup payload carries names, not storage ids).
+allPostingsWithAccountNames:
+SELECT p.txn_id AS txn_id, a.name AS account_name, p.side AS side,
+       p.amount_minor AS amount_minor, p.currency_code AS currency_code,
+       p.amount_base_minor AS amount_base_minor
+FROM posting p
+JOIN account a ON a.id = p.account_id
+ORDER BY p.txn_id, p.sort_order, p.id;
+
+-- Track 2.5: the authorized restore wipe. The INV-7 delete trigger guards
+-- ROUTINE mutations; a VERIFIED full-book restore is the one legitimate
+-- replacement path (BACKUP_AND_RESTORATION.md § 2 step 4, user-confirmed).
+-- SQLite offers no per-statement trigger bypass, so the wipe runs as three
+-- generated statements inside the restore transaction: guard-off, delete,
+-- guard-on (identical DDL). Any failure rolls the whole restore back.
+restoreWipeGuardOff:
+DROP TRIGGER IF EXISTS posting_immutable_delete;
+
+restoreWipeGuardOff2:
+DROP TRIGGER IF EXISTS posting_immutable_update;
+
+restoreWipeDeleteAll:
+DELETE FROM posting;
+
+-- The recreated guards use restore-scoped names (SQLDelight parses one
+-- schema-wide namespace; the bodies are byte-identical to the originals).
+restoreWipeGuardOnUpdate:
+CREATE TRIGGER IF NOT EXISTS posting_immutable_update_restore BEFORE UPDATE ON posting
+BEGIN
+  SELECT RAISE(ABORT, 'posting rows are immutable (INV-7)');
+END;
+
+restoreWipeGuardOnDelete:
+CREATE TRIGGER IF NOT EXISTS posting_immutable_delete_restore BEFORE DELETE ON posting
+BEGIN
+  SELECT RAISE(ABORT, 'posting rows are immutable (INV-7)');
+END;

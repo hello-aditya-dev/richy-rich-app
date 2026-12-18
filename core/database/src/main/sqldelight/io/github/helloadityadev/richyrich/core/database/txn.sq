@@ -47,3 +47,16 @@ SELECT * FROM txn WHERE date_local >= ? AND date_local <= ? AND status = 'posted
 
 countTxns:
 SELECT COUNT(*) FROM txn;
+
+-- Track 2.5: full-book export (backup payload) and date range preview.
+selectAllTxnsOrdered:
+SELECT * FROM txn ORDER BY date_local, id;
+
+selectTxnDateRange:
+SELECT MIN(date_local) AS first_date, MAX(date_local) AS last_date FROM txn;
+-- Track 2.5: restore wipe.
+deleteAll:
+DELETE FROM txn;
+
+lastInsertRowId:
+SELECT last_insert_rowid();

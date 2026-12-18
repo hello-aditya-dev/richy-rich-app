@@ -34,3 +34,10 @@ SELECT COUNT(*) FROM account;
 
 lastInsertRowId:
 SELECT last_insert_rowid();
+
+-- Track 2.5: account rows for the backup export (name/type/currency only).
+selectAccountRows:
+SELECT name, type, currency_code FROM account ORDER BY sort_order, name;
+-- Track 2.5: restore wipe.
+deleteAll:
+DELETE FROM account;

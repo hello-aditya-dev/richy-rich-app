@@ -2,7 +2,6 @@ package io.github.helloadityadev.richyrich.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import io.github.helloadityadev.richyrich.R
 import io.github.helloadityadev.richyrich.app.navigation.RRTab
-import io.github.helloadityadev.richyrich.core.designsystem.component.RRBalancePill
 import io.github.helloadityadev.richyrich.core.designsystem.component.RRCard
 import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
 
@@ -32,6 +30,7 @@ import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
 fun RRTabScreen(
     tab: RRTab,
     ledgerContent: @Composable () -> Unit,
+    moreContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -45,7 +44,7 @@ fun RRTabScreen(
             RRTab.HOME -> DashboardPlaceholder()
             RRTab.LEDGER -> ledgerContent()
             RRTab.INSIGHTS -> InsightsPlaceholder()
-            RRTab.MORE -> MorePlaceholder()
+            RRTab.MORE -> moreContent()
         }
     }
 }
@@ -87,39 +86,16 @@ private fun InsightsPlaceholder() {
     }
 }
 
-/** More: the accounts/settings hub surface list, live with Track 2.5/3.1. */
-@Composable
-private fun MorePlaceholder() {
-    Text(stringResource(R.string.tab_more_title), style = MaterialTheme.typography.headlineMedium)
-    RRCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(RRSpacing.Xl),
-            horizontalArrangement = Arrangement.spacedBy(RRSpacing.Md),
-        ) {
-            RRBalancePill(label = stringResource(R.string.more_accounts), amount = "—")
-            RRBalancePill(label = stringResource(R.string.more_settings), amount = "—")
-        }
-    }
-    TabStateCounter(key = "more")
-}
-
 /** Proves per-tab state survives switching and process death. */
 @Composable
-private fun TabStateCounter(key: String) {
+internal fun TabStateCounter(key: String) {
     var taps by rememberSaveable(key = key) { mutableStateOf(0) }
     RRCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(RRSpacing.Lg),
-            horizontalArrangement = Arrangement.spacedBy(RRSpacing.Md),
-        ) {
+        Column(modifier = Modifier.padding(RRSpacing.Lg)) {
             Text(
                 text = stringResource(R.string.tab_state_proof, taps),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
             )
-            androidx.compose.material3.TextButton(onClick = { taps++ }) {
-                Text(stringResource(R.string.tab_state_proof_tap))
-            }
         }
     }
 }

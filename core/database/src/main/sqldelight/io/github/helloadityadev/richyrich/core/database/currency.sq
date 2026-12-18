@@ -8,10 +8,14 @@ CREATE TABLE currency (
 );
 
 insertCurrency:
-INSERT INTO currency(code, exponent, symbol, name) VALUES (?, ?, ?, ?);
+INSERT INTO currency(code, exponent, symbol, name) VALUES (?, ?, ?, ?)
+ON CONFLICT(code) DO NOTHING;
 
 selectCurrency:
 SELECT * FROM currency WHERE code = ?;
 
 selectAllCurrencies:
 SELECT * FROM currency;
+-- Track 2.5: restore wipe.
+deleteAll:
+DELETE FROM currency;

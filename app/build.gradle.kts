@@ -60,6 +60,9 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(project(":core:database"))
     implementation(project(":core:domain"))
+    // Track 2.5: settings wires the Track 2.4 backup container +
+    // integrity self-check into the app surface.
+    implementation(project(":core:backup"))
     implementation(libs.sqldelight.runtime)
     implementation(libs.sqldelight.android.driver)
     implementation(platform(libs.compose.bom))
@@ -78,6 +81,10 @@ dependencies {
 
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // Track 2.5: settings/backup tests run on real SQLite like the
+    // core:database suite (JournalRepositoryTest precedent).
+    testImplementation(libs.sqldelight.sqlite.driver)
+    testImplementation(project(":core:backup"))
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
