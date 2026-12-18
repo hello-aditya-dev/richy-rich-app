@@ -78,6 +78,8 @@ class BookViewModel
             secondary: String,
             note: String?,
             date: LocalDate = LocalDate.now(),
+            payeeName: String? = null,
+            tags: List<String> = emptyList(),
         ) {
             book
                 .postEntry(
@@ -89,6 +91,8 @@ class BookViewModel
                         secondaryAccount = secondary,
                         date = date,
                         note = note,
+                        payeeName = payeeName?.trim()?.takeIf { it.isNotEmpty() },
+                        tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
                     ),
                 ).fold(
                     onSuccess = {
@@ -234,24 +238,178 @@ class BookViewModel
                     it.type == "liability"
             }
 
-        /** Expense/income categories for the entry pickers. */
-        fun categoryAccounts(): List<BookService.AccountView> =
+        /** Expense/income categories for the entry pickers (active only,
+         *  type-scoped, merge-folded sources excluded — S-013). */
+        fun categoryAccounts(type: TxnType? = null): List<BookService.AccountView> =
             _state.value.accounts.filter {
-                it.type == "expense" ||
-                    it.type == "income"
+                (it.type == "expense" || it.type == "income") &&
+                    (type == null || it.type == type.name.lowercase()) &&
+                    repo.categoryFoldTarget(it.id) == null
             }
 
-        /** Seeds the default category tree on first account creation (D-012). */
-        fun ensureDefaultCategories() {
-            if (_state.value.accounts.none { it.type == "expense" }) {
-                val base = _state.value.baseCurrency
-                BookService.DEFAULT_EXPENSE_CATEGORIES.forEach { name ->
-                    runCatching { repo.addAccount(name, "expense", null, base) }
-                }
-                BookService.DEFAULT_INCOME_CATEGORIES.forEach { name ->
-                    runCatching { repo.addAccount(name, "income", null, base) }
-                }
-                refresh()
+        /** Active categories of one flow type for pickers/management. */
+        fun activeCategories(type: String): List<BookService.AccountView> =
+            _state.value.accounts.filter {
+                it.type == type &&
+                    repo.categoryFoldTarget(it.id) == null
             }
+
+        /** All income/expense categories incl. archived (management list). */
+        fun allCategoriesManaged(): List<BookService.AccountView> =
+            _state.value.accounts.filter { it.type == "expense" || it.type == "income" }
+
+        /** Children of a category (subcategories, ≤ 2 levels total). */
+        fun categoryChildren(parentId: Long): List<BookService.AccountView> =
+            _state.value.accounts.filter { it.parentId == parentId }
+
+        /** Recent-first category ids for the entry picker (per flow type). */
+        fun recentCategoryNames(type: String): List<String> =
+            repo.recentCategoryIds(type).mapNotNull { id -> repo.accountById(id)?.name }
+
+        /** Category totals (fold-aware) for management/reporting surfaces. */
+        fun categoryTotals(type: String): Map<Long, Long> = repo.categoryTotals(type)
+
+        // -- S-013: category management actions (repository-validated) -----
+
+        fun createCategory(
+            name: String,
+            type: String,
+            parentId: Long?,
+        ) {
+            try {
+                repo.createCategory(name, type, parentId, _state.value.baseCurrency)
+                _state.value = _state.value.copy(lastAction = "Category created")
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not create the category")
+            }
+        }
+
+        fun renameCategory(
+            id: Long,
+            newName: String,
+        ) {
+            try {
+                repo.renameCategory(id, newName)
+                _state.value = _state.value.copy(lastAction = "Category renamed")
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not rename the category")
+            }
+        }
+
+        fun archiveCategory(id: Long) {
+            try {
+                repo.archiveCategory(id)
+                _state.value = _state.value.copy(lastAction = "Category archived")
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not archive the category")
+            }
+        }
+
+        fun unarchiveCategory(id: Long) {
+            try {
+                repo.unarchiveCategory(id)
+                _state.value = _state.value.copy(lastAction = "Category restored")
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not restore the category")
+            }
+        }
+
+        fun setCategoryOrder(
+            id: Long,
+            sortOrder: Long,
+        ) {
+            try {
+                repo.setCategorySortOrder(id, sortOrder)
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not reorder")
+            }
+        }
+
+        fun mergeCategory(
+            sourceId: Long,
+            targetId: Long,
+        ) {
+            try {
+                repo.mergeCategory(sourceId, targetId)
+                _state.value = _state.value.copy(lastAction = "Categories merged")
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not merge the categories")
+            }
+        }
+
+        // -- S-013: tag management ----------------------------------------
+
+        fun allTags(): List<String> = repo.allTags().map { it.name }
+
+        fun tagsForTxn(txnId: Long): List<String> = repo.tagsForTxn(txnId).map { it.name }
+
+        fun addTagsToTxn(
+            txnId: Long,
+            names: List<String>,
+        ) {
+            try {
+                repo.addTagsToTxn(txnId, names)
+                _state.value = _state.value.copy(lastAction = "Tags updated")
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not update tags")
+            }
+        }
+
+        fun removeTagFromTxn(
+            txnId: Long,
+            tagName: String,
+        ) {
+            try {
+                val tag = repo.allTags().firstOrNull { it.name == tagName } ?: return
+                repo.removeTagFromTxn(txnId, tag.id)
+                _state.value = _state.value.copy(lastAction = "Tag removed")
+                refresh()
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(lastError = e.message ?: "Could not remove the tag")
+            }
+        }
+
+        fun payeeForTxn(txnId: Long): String? = repo.payeeNameForTxn(txnId)
+
+        fun allPayees(): List<String> = repo.allPayees().map { it.name }
+
+        // -- S-013: ledger category filter (fold-aware display) -----------
+
+        /** Applies the active category filter to ledger rows for display. */
+        fun filteredLedger(categoryName: String?): List<LedgerRow> {
+            val rows = _state.value.ledger
+            if (categoryName == null) return rows
+            return rows.filter { it.accountName == categoryName }
+        }
+
+        /**
+         * Seeds the default category tree (D-012) — S-013: idempotent PER
+         * NAME, so a user's renamed/archived/deleted choices are never
+         * re-created on restart or upgrade (the old gate re-seeded all
+         * defaults whenever no expense account existed).
+         */
+        fun ensureDefaultCategories() {
+            var changed = false
+            val base = _state.value.baseCurrency
+            BookService.DEFAULT_EXPENSE_CATEGORIES.forEach { name ->
+                if (repo.accountIdOrNull(name) == null) {
+                    runCatching { repo.addAccount(name, "expense", null, base) }
+                    changed = true
+                }
+            }
+            BookService.DEFAULT_INCOME_CATEGORIES.forEach { name ->
+                if (repo.accountIdOrNull(name) == null) {
+                    runCatching { repo.addAccount(name, "income", null, base) }
+                    changed = true
+                }
+            }
+            if (changed) refresh()
         }
     }

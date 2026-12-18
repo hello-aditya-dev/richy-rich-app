@@ -45,47 +45,84 @@ fun LedgerScreen(
     val currency: Currency =
         runCatching { Currencies.forCode(state.baseCurrency) }.getOrNull() ?: Currencies.INR
     var selectedGuid by rememberSaveable { mutableStateOf<String?>(null) }
+    // S-013: fold-aware category filter — the rows still come from the
+    // journal; the filter only narrows the display.
+    var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val ledgerRows = viewModel.filteredLedger(categoryFilter)
+    val filterOptions = viewModel.categoryAccounts().map { it.name }
 
-    LazyColumn(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = RRSpacing.Screen),
-        verticalArrangement = Arrangement.spacedBy(RRSpacing.Xs),
+    androidx.compose.foundation.layout.Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = RRSpacing.Screen),
     ) {
-        item {
-            Text(
-                stringResource(R.string.ledger_title),
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(vertical = RRSpacing.Md),
-            )
-        }
-        if (state.ledger.isEmpty()) {
-            item {
-                RRCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(RRSpacing.Xl),
-                        verticalArrangement = Arrangement.spacedBy(RRSpacing.Md),
-                    ) {
-                        Text(stringResource(R.string.ledger_empty_title), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            stringResource(R.string.ledger_empty_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+        androidx.compose.material3.FilterChip(
+            selected = categoryFilter != null,
+            onClick = { categoryFilter = if (categoryFilter == null) filterOptions.firstOrNull() else null },
+            label = {
+                Text(
+                    categoryFilter
+                        ?: stringResource(io.github.helloadityadev.richyrich.R.string.ledger_filter_category),
+                )
+            },
+        )
+        if (categoryFilter != null) {
+            androidx.compose.foundation.layout.Row(
+                horizontalArrangement =
+                    androidx.compose.foundation.layout.Arrangement
+                        .spacedBy(RRSpacing.Sm),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                filterOptions.take(6).forEach { name ->
+                    androidx.compose.material3.FilterChip(
+                        selected = categoryFilter == name,
+                        onClick = { categoryFilter = name },
+                        label = { Text(name) },
+                    )
                 }
             }
-        } else {
-            items(state.ledger, key = { "${it.txnGuid}-${it.accountId}" }) { row ->
-                LedgerRowCard(
-                    row = row,
-                    currency = currency,
-                    onClick = { selectedGuid = row.txnGuid },
+        }
+        LazyColumn(
+            modifier =
+                Modifier
+                    .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(RRSpacing.Xs),
+        ) {
+            item {
+                Text(
+                    stringResource(R.string.ledger_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.padding(vertical = RRSpacing.Md),
                 )
             }
+            if (ledgerRows.isEmpty()) {
+                item {
+                    RRCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(RRSpacing.Xl),
+                            verticalArrangement = Arrangement.spacedBy(RRSpacing.Md),
+                        ) {
+                            Text(
+                                stringResource(R.string.ledger_empty_title),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                stringResource(R.string.ledger_empty_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(ledgerRows, key = { "${it.txnGuid}-${it.accountId}" }) { row ->
+                    LedgerRowCard(
+                        row = row,
+                        currency = currency,
+                        onClick = { selectedGuid = row.txnGuid },
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(RRSpacing.Lg)) }
         }
-        item { Spacer(Modifier.height(RRSpacing.Lg)) }
     }
 
     selectedGuid?.let { guid ->

@@ -150,3 +150,17 @@ FROM posting p JOIN txn t ON t.id = p.txn_id JOIN account a ON a.id = p.account_
 WHERE t.status = 'posted' AND (t.note LIKE ? OR a.name LIKE ?)
 ORDER BY t.date_local DESC, t.id DESC, p.sort_order, p.id
 LIMIT ?;
+
+-- S-013: recent-first category picker + rename reindex targeting.
+selectTxnIdsByAccountId:
+SELECT DISTINCT txn_id FROM posting WHERE account_id = ?;
+
+selectRecentCategoryIds:
+SELECT p.account_id AS account_id, MAX(t.id) AS recent_txn
+FROM posting p
+JOIN txn t ON t.id = p.txn_id
+JOIN account a ON a.id = p.account_id
+WHERE a.type = ? AND t.status = 'posted'
+GROUP BY p.account_id
+ORDER BY recent_txn DESC
+LIMIT ?;

@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
                                                     enabled = lockState.enabled,
                                                     biometricAvailable = false,
                                                 ),
+                                            bookViewModel = book,
                                         )
                                     },
                                     homeContent = { DashboardScreen(viewModel = book) },

@@ -14,3 +14,44 @@ INSERT INTO tag(name) VALUES (?);
 
 insertTxnTag:
 INSERT INTO txn_tag(txn_id, tag_id) VALUES (?, ?);
+
+-- S-013: tag journeys. Tags are metadata (never accounts, never balances).
+selectAllTags:
+SELECT * FROM tag ORDER BY name;
+
+selectTagByName:
+SELECT * FROM tag WHERE name = ?;
+
+selectTagById:
+SELECT * FROM tag WHERE id = ?;
+
+lastInsertRowId:
+SELECT last_insert_rowid();
+
+selectTagsForTxn:
+SELECT tag.* FROM tag JOIN txn_tag ON tag.id = txn_tag.tag_id WHERE txn_tag.txn_id = ? ORDER BY tag.name;
+
+insertTxnTagIfAbsent:
+INSERT OR IGNORE INTO txn_tag(txn_id, tag_id) VALUES (?, ?);
+
+deleteTxnTag:
+DELETE FROM txn_tag WHERE txn_id = ? AND tag_id = ?;
+
+renameTag:
+UPDATE tag SET name = ? WHERE id = ?;
+
+deleteTagIfUnused:
+DELETE FROM tag WHERE id = ? AND NOT EXISTS (SELECT 1 FROM txn_tag WHERE tag_id = tag.id);
+
+selectTxnIdsForTag:
+SELECT txn_id FROM txn_tag WHERE tag_id = ?;
+
+countTxnsForTag:
+SELECT COUNT(*) FROM txn_tag WHERE tag_id = ?;
+
+-- Restore wipe (parity with account/txn wipe paths).
+deleteAllTags:
+DELETE FROM tag;
+
+deleteAllTxnTags:
+DELETE FROM txn_tag;

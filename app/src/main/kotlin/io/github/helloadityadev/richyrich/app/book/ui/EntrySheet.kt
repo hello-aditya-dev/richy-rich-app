@@ -1,5 +1,6 @@
 package io.github.helloadityadev.richyrich.app.book.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -23,11 +25,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import io.github.helloadityadev.richyrich.R
 import io.github.helloadityadev.richyrich.app.book.AmountParser
+import io.github.helloadityadev.richyrich.app.book.BookService
 import io.github.helloadityadev.richyrich.app.book.BookViewModel
 import io.github.helloadityadev.richyrich.core.designsystem.component.RRPrimaryButton
 import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
@@ -54,13 +59,18 @@ fun EntrySheet(
     var note by rememberSaveable { mutableStateOf("") }
     var primary by rememberSaveable { mutableStateOf<String?>(null) }
     var secondary by rememberSaveable { mutableStateOf<String?>(null) }
+    var payee by rememberSaveable { mutableStateOf("") }
+    var tagsRaw by rememberSaveable { mutableStateOf("") }
 
     val base = state.baseCurrency
     val currency = runCatching { Currencies.forCode(base) }.getOrNull() ?: Currencies.INR
     val parsed = AmountParser.parse(amountRaw, currency)
-    val moneyAccounts = viewModel.moneyAccounts()
-    val categoryAccounts = viewModel.categoryAccounts()
     val txnType = TxnType.valueOf(mode)
+    val moneyAccounts = viewModel.moneyAccounts()
+    val categoryAccounts = viewModel.categoryAccounts(txnType)
+    val recentCategories = viewModel.recentCategoryNames(if (txnType == TxnType.INCOME) "income" else "expense")
+    val payeeSuggestions = viewModel.allPayees()
+    val knownTags = viewModel.allTags()
 
     // Default selections once accounts exist.
     LaunchedEffect(moneyAccounts.size) {
@@ -122,15 +132,38 @@ fun EntrySheet(
             selected = primary,
             onSelect = { primary = it },
         )
-        DropdownRow(
-            label = stringForSecondary(txnType),
-            options =
-                when (txnType) {
-                    TxnType.TRANSFER -> moneyAccounts.map { it.name }
-                    else -> categoryAccounts.map { it.name }
-                },
-            selected = secondary,
-            onSelect = { secondary = it },
+        if (txnType == TxnType.TRANSFER) {
+            DropdownRow(
+                label = stringForSecondary(txnType),
+                options = moneyAccounts.map { it.name },
+                selected = secondary,
+                onSelect = { secondary = it },
+            )
+        } else {
+            // S-013: searchable category picker — income categories for
+            // income, expense categories for expense, recent-first,
+            // at most two levels deep. The repository validates again.
+            CategoryPickerField(
+                label = stringForSecondary(txnType),
+                selected = secondary,
+                categories = categoryAccounts,
+                recentNames = recentCategories,
+                onSelect = { secondary = it },
+            )
+        }
+
+        // S-013: minimum payee capture with local autocomplete (P0; the
+        // directory/management surface stays P1). Plain local data only.
+        PayeeField(
+            suggestions = payeeSuggestions,
+            onCommit = { payee = it },
+        )
+
+        // S-013: tag lenses — autocomplete from the user's own vocabulary;
+        // tags never affect balances (ADR-0004).
+        TagsField(
+            knownTags = knownTags,
+            onCommit = { tagsRaw = it },
         )
 
         OutlinedTextField(
@@ -152,7 +185,15 @@ fun EntrySheet(
             onClick = {
                 val p = parsed.getOrNull()
                 if (p != null && primary != null && secondary != null) {
-                    viewModel.postEntry(txnType, p.minor, primary!!, secondary!!, note.ifBlank { null })
+                    viewModel.postEntry(
+                        txnType,
+                        p.minor,
+                        primary!!,
+                        secondary!!,
+                        note.ifBlank { null },
+                        payeeName = payee.takeIf { it.isNotBlank() },
+                        tags = tagsRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+                    )
                     viewModel.clearMessages()
                     onDismiss()
                 }
@@ -228,3 +269,239 @@ private fun stringForSecondary(t: TxnType): String =
         TxnType.EXPENSE -> "Category"
         else -> "Income category"
     }
+
+/**
+ * S-013 — searchable, type-aware category picker. Recent-first, grouped
+ * two-level hierarchy (root → indented child), empty and no-match states.
+ * The repository re-validates the choice at save time (BadCategory).
+ */
+@androidx.compose.runtime.Composable
+internal fun CategoryPickerField(
+    label: String,
+    selected: String?,
+    categories: List<BookService.AccountView>,
+    recentNames: List<String>,
+    onSelect: (String) -> Unit,
+) {
+    var open by androidx.compose.runtime.saveable
+        .rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var query by androidx.compose.runtime.saveable
+        .rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(RRSpacing.Xs)) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        androidx.compose.material3.OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(selected ?: stringResource(io.github.helloadityadev.richyrich.R.string.entry_pick_category))
+        }
+
+        if (open) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { open = false },
+                confirmButton = {},
+                title = { Text(label) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(RRSpacing.Sm)) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            label = {
+                                Text(
+                                    stringResource(io.github.helloadityadev.richyrich.R.string.entry_search_categories),
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val q = query.trim()
+                        val roots =
+                            categories
+                                .filter { it.parentId == null }
+                                .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+                        if (roots.isEmpty()) {
+                            Text(
+                                stringResource(io.github.helloadityadev.richyrich.R.string.entry_no_category_match),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        roots.take(12).forEach { root ->
+                            val recent = root.name in recentNames.take(3)
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSelect(root.name)
+                                            open = false
+                                        }.padding(vertical = RRSpacing.Xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    root.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (root.name == selected) FontWeight.Bold else FontWeight.Normal,
+                                )
+                                if (recent) {
+                                    Spacer(Modifier.width(RRSpacing.Sm))
+                                    Text(
+                                        stringResource(io.github.helloadityadev.richyrich.R.string.entry_recent),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            categories
+                                .filter { it.parentId == root.id }
+                                .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+                                .forEach { child ->
+                                    Row(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    onSelect(child.name)
+                                                    open = false
+                                                }.padding(
+                                                    start = RRSpacing.Lg,
+                                                    top = RRSpacing.Xs,
+                                                    bottom = RRSpacing.Xs,
+                                                ),
+                                    ) {
+                                        Text(
+                                            "↳ ${child.name}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight =
+                                                if (child.name ==
+                                                    selected
+                                                ) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.Normal
+                                                },
+                                        )
+                                    }
+                                }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * S-013 — minimum payee capture: free text with local autocomplete from
+ * previously entered payees. Commits on focus loss / save; the repository
+ * normalizes and reuses rows atomically with the posting.
+ */
+@androidx.compose.runtime.Composable
+internal fun PayeeField(
+    suggestions: List<String>,
+    onCommit: (String) -> Unit,
+) {
+    var text by androidx.compose.runtime.saveable
+        .rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    val matches =
+        if (text.isBlank()) {
+            emptyList()
+        } else {
+            suggestions
+                .filter {
+                    it.contains(text.trim(), ignoreCase = true) &&
+                        !it.equals(text.trim(), ignoreCase = true)
+                }.take(4)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(RRSpacing.Xs)) {
+        androidx.compose.material3.OutlinedTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                onCommit(it)
+            },
+            label = { Text(stringResource(io.github.helloadityadev.richyrich.R.string.entry_payee_label)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        matches.forEach { s ->
+            Text(
+                s,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            text = s
+                            onCommit(s)
+                        }.padding(vertical = RRSpacing.Xs),
+            )
+        }
+    }
+}
+
+/**
+ * S-013 — tag lenses: comma-separated entry with autocomplete chips from
+ * the user's own vocabulary. Tags never affect balances (ADR-0004).
+ */
+@androidx.compose.runtime.Composable
+internal fun TagsField(
+    knownTags: List<String>,
+    onCommit: (String) -> Unit,
+) {
+    var text by androidx.compose.runtime.saveable
+        .rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    val current = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    val pending = current.lastOrNull() ?: ""
+    val suggestions =
+        if (pending.isEmpty()) {
+            emptyList()
+        } else {
+            knownTags
+                .filter {
+                    it.contains(
+                        pending,
+                        ignoreCase = true,
+                    ) && !it.equals(pending, ignoreCase = true)
+                }.take(4)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(RRSpacing.Xs)) {
+        androidx.compose.material3.OutlinedTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                onCommit(it)
+            },
+            label = { Text(stringResource(io.github.helloadityadev.richyrich.R.string.entry_tags_label)) },
+            supportingText = {
+                Text(
+                    stringResource(io.github.helloadityadev.richyrich.R.string.entry_tags_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (current.dropLast(1).isNotEmpty() || pending.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(RRSpacing.Xs)) {
+                current.dropLast(1).forEach { tag ->
+                    androidx.compose.material3.AssistChip(onClick = {}, label = { Text(tag) })
+                }
+            }
+        }
+        suggestions.forEach { s ->
+            Text(
+                s,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            text =
+                                current.dropLast(1).joinToString(", ") + (if (current.size > 1) ", " else "") + s + ", "
+                            onCommit(text)
+                        }.padding(vertical = RRSpacing.Xs),
+            )
+        }
+    }
+}

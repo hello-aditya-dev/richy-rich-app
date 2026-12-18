@@ -41,3 +41,37 @@ SELECT name, type, currency_code FROM account ORDER BY sort_order, name;
 -- Track 2.5: restore wipe.
 deleteAll:
 DELETE FROM account;
+
+-- S-013: category journeys (D-012 — categories are income/expense accounts).
+selectCategoriesByType:
+SELECT * FROM account WHERE type = ? AND archived_at IS NULL ORDER BY sort_order, name;
+
+selectAllCategoriesByType:
+SELECT * FROM account WHERE type = ? ORDER BY archived_at IS NOT NULL, sort_order, name;
+
+selectChildAccounts:
+SELECT * FROM account WHERE parent_id = ? ORDER BY sort_order, name;
+
+selectAccountCountByParent:
+SELECT COUNT(*) FROM account WHERE parent_id = ?;
+
+renameAccount:
+UPDATE account SET name = ?, updated_at = ? WHERE id = ?;
+
+archiveAccount:
+UPDATE account SET archived_at = ?, updated_at = ? WHERE id = ?;
+
+unarchiveAccount:
+UPDATE account SET archived_at = NULL, updated_at = ? WHERE id = ?;
+
+updateAccountSortOrder:
+UPDATE account SET sort_order = ?, updated_at = ? WHERE id = ?;
+
+markMergedInto:
+UPDATE account SET subtype = ?, archived_at = ?, updated_at = ? WHERE id = ?;
+
+selectMergedSourceIds:
+SELECT id FROM account WHERE subtype LIKE 'merged_into:%';
+
+selectActiveChildCount:
+SELECT COUNT(*) FROM account WHERE parent_id = ? AND archived_at IS NULL;

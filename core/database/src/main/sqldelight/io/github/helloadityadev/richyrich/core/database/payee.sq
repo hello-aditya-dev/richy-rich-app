@@ -8,3 +8,17 @@ INSERT INTO payee(name) VALUES (?);
 
 selectPayeeByName:
 SELECT * FROM payee WHERE name = ?;
+
+-- S-013: minimum payee capture (directory/CRUD manager stays P1).
+selectAllPayees:
+SELECT * FROM payee ORDER BY name;
+
+lastInsertRowId:
+SELECT last_insert_rowid();
+
+selectPayeeForTxn:
+SELECT payee.* FROM payee JOIN txn ON txn.payee_id = payee.id WHERE txn.id = ?;
+
+-- Restore wipe.
+deleteAllPayees:
+DELETE FROM payee;

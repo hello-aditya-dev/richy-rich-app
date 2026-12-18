@@ -1,6 +1,9 @@
 package io.github.helloadityadev.richyrich.core.database.repo
 
+import io.github.helloadityadev.richyrich.core.database.Account
+import io.github.helloadityadev.richyrich.core.database.Payee
 import io.github.helloadityadev.richyrich.core.database.RichyRichDatabase
+import io.github.helloadityadev.richyrich.core.database.Tag
 import io.github.helloadityadev.richyrich.domain.model.Currencies
 import io.github.helloadityadev.richyrich.domain.model.Side
 import io.github.helloadityadev.richyrich.domain.model.Txn
@@ -139,6 +142,13 @@ class JournalRepository(
     /** The book's account count (base-currency gate: 0 = currency still choosable). */
     fun accountCount(): Long = db.accountQueries.countAccounts().executeAsOne()
 
+    /** S-013: one-pass parent map (no N+1 in the accounts/picker paths). */
+    fun accountParentIds(): Map<Long, Long?> =
+        db.accountQueries
+            .selectAllAccounts()
+            .executeAsList()
+            .associate { it.id to it.parent_id }
+
     fun accountIdsByName(): Map<String, Long> =
         db.accountQueries
             .selectAllAccounts()
@@ -169,6 +179,7 @@ class JournalRepository(
     fun post(
         txn: Txn,
         accountIds: Map<String, Long>,
+        metadata: PostMetadata? = null,
     ): PersistedTxn {
         val key = txn.idempotencyKey
         if (key != null) {
@@ -189,13 +200,16 @@ class JournalRepository(
         return try {
             db.transactionWithResult {
                 val now = clock()
+                // S-013: payee get-or-create INSIDE the post transaction —
+                // a posting failure rolls the payee row back too (no orphans).
+                val payeeId = metadata?.payeeName?.let { resolveOrCreatePayee(it) }
                 db.txnQueries.insertTxn(
                     guid = txn.guid,
                     idempotency_key = key,
                     date_local = txn.date,
                     status = "posted",
                     txn_type = txn.txnType.toDbName(),
-                    payee_id = null,
+                    payee_id = payeeId,
                     note = txn.note,
                     payload_json = payloadOf(txn, accountIds),
                     void_reason = txn.voidReason,
@@ -230,6 +244,9 @@ class JournalRepository(
                     occurred_at = now,
                     payload_json = "{}",
                 )
+                metadata?.tags?.takeIf { it.isNotEmpty() }?.let { names ->
+                    linkTags(txnId, names)
+                }
                 insertSearchIndexRow(txnId, txn)
                 PersistedTxn(txnId, txn.guid, replayed = false)
             }
@@ -249,15 +266,112 @@ class JournalRepository(
         txnId: Long,
         txn: Txn,
     ) {
-        val accountNames = txn.postings.map { it.account }.distinct()
+        val text = indexTextFor(txnId)
         db.search_indexQueries.insertIndexRow(
             rowid = txnId,
             txn_id = txnId.toString(),
-            note = txn.note.orEmpty(),
-            payee = "",
-            category = accountNames.joinToString(" "),
-            tag = "",
+            note = text.first,
+            payee = text.second,
+            category = text.third,
+            tag = text.fourth,
         )
+    }
+
+    /**
+     * S-013: the exact searchable text of one posted txn, computed from
+     * current DB state. This MUST stay the single definition of indexed
+     * text: rebuild and per-row updates both call it, so the contentless
+     * delete contract (delete with the exact stored values) holds.
+     * Category text includes posting account names AND, for merged-away
+     * sources (ADR-0004 fold), the fold target name — searches hit under
+     * either name while the journal itself stays untouched.
+     */
+    internal fun indexTextFor(txnId: Long): ComputedIndexText {
+        val txnRow =
+            db.txnQueries.selectTxnById(txnId).executeAsOneOrNull()
+                ?: return ComputedIndexText("", "", "", "")
+        val note = txnRow.note.orEmpty()
+        val payee =
+            db.payeeQueries
+                .selectPayeeForTxn(txnId)
+                .executeAsOneOrNull()
+                ?.name ?: ""
+        val names =
+            db.postingQueries
+                .selectPostingsForTxn(txnId)
+                .executeAsList()
+                .mapNotNull {
+                    db.accountQueries
+                        .selectAccountById(it.account_id)
+                        .executeAsOneOrNull()
+                        ?.name
+                }.distinct()
+        val foldTargets =
+            names.mapNotNull { raw ->
+                db.accountQueries
+                    .selectAccountByName(raw)
+                    .executeAsOneOrNull()
+                    ?.subtype
+                    ?.takeIf { it.startsWith(MERGE_SUBTYPE_PREFIX) }
+                    ?.removePrefix(MERGE_SUBTYPE_PREFIX)
+                    ?.toLongOrNull()
+                    ?.let {
+                        db.accountQueries
+                            .selectAccountById(it)
+                            .executeAsOneOrNull()
+                            ?.name
+                    }
+            }
+        val category = (names + foldTargets).distinct().joinToString(" ")
+        val tags =
+            db.tagQueries
+                .selectTagsForTxn(txnId)
+                .executeAsList()
+                .joinToString(" ") { it.name }
+        return ComputedIndexText(note, payee, category, tags)
+    }
+
+    // Payee get-or-create with Kotlin-side normalization (SQLite UNIQUE
+    // is BINARY and NOCASE is ASCII-only — Unicode folding happens here).
+    private fun resolveOrCreatePayee(raw: String): Long {
+        val name = normalizeName(raw)
+        require(name.isNotEmpty()) { "payee name is blank after normalization" }
+        db.payeeQueries
+            .selectPayeeByName(name)
+            .executeAsOneOrNull()
+            ?.let { return it.id }
+        db.payeeQueries.selectAllPayees().executeAsList().firstOrNull { it.name.lowercase() == name.lowercase() }?.let {
+            return it.id
+        }
+        db.payeeQueries.insertPayee(name)
+        return db.payeeQueries.lastInsertRowId().executeAsOne()
+    }
+
+    /** Tag get-or-create + link; idempotent per (txn, tag) via OR IGNORE. */
+    private fun linkTags(
+        txnId: Long,
+        rawNames: List<String>,
+    ) {
+        val seen = mutableMapOf<String, Long>()
+        rawNames.map(::normalizeName).filter { it.isNotEmpty() }.forEach { name ->
+            val tagId =
+                seen[name.lowercase()]
+                    ?: db.tagQueries
+                        .selectTagByName(name)
+                        .executeAsOneOrNull()
+                        ?.id
+                    ?: db.tagQueries
+                        .selectAllTags()
+                        .executeAsList()
+                        .firstOrNull { it.name.lowercase() == name.lowercase() }
+                        ?.id
+                    ?: run {
+                        db.tagQueries.insertTag(name)
+                        db.tagQueries.lastInsertRowId().executeAsOne()
+                    }
+            seen[name.lowercase()] = tagId
+            db.tagQueries.insertTxnTagIfAbsent(txnId, tagId)
+        }
     }
 
     private fun resolveTxnId(guid: String): Long =
@@ -697,23 +811,14 @@ class JournalRepository(
             .executeAsList()
             .filter { it.status == "posted" }
             .forEach { row ->
-                val accountNames =
-                    db.postingQueries
-                        .selectPostingsForTxn(row.id)
-                        .executeAsList()
-                        .mapNotNull { posting ->
-                            db.accountQueries
-                                .selectAccountById(posting.account_id)
-                                .executeAsOneOrNull()
-                                ?.name
-                        }.distinct()
+                val text = indexTextFor(row.id)
                 db.search_indexQueries.insertIndexRow(
                     rowid = row.id,
                     txn_id = row.id.toString(),
-                    note = row.note.orEmpty(),
-                    payee = "",
-                    category = accountNames.joinToString(" "),
-                    tag = "",
+                    note = text.first,
+                    payee = text.second,
+                    category = text.third,
+                    tag = text.fourth,
                 )
             }
     }
@@ -737,12 +842,307 @@ class JournalRepository(
         db.postingQueries.restoreWipeGuardOnDelete()
         db.txn_eventsQueries.deleteAll()
         db.txnQueries.deleteAll()
+        db.tagQueries.deleteAllTxnTags()
+        db.tagQueries.deleteAllTags()
+        db.payeeQueries.deleteAllPayees()
         db.accountQueries.deleteAll()
         db.currencyQueries.deleteAll()
         db.settingsQueries.deleteAll()
     }
 
     // -- internals ---------------------------------------------------------------
+
+    // -- S-013: categories (chart-of-accounts accounts, D-012) -----------------
+
+    /** Active income/expense categories of one type (picker + management). */
+    fun categoriesByType(
+        type: String,
+        includeArchived: Boolean = false,
+    ): List<Account> =
+        if (includeArchived) {
+            db.accountQueries.selectAllCategoriesByType(type).executeAsList()
+        } else {
+            db.accountQueries.selectCategoriesByType(type).executeAsList()
+        }
+
+    fun categoryChildren(parentId: Long): List<Account> =
+        db.accountQueries.selectChildAccounts(parentId).executeAsList()
+
+    fun accountById(id: Long): Account? = db.accountQueries.selectAccountById(id).executeAsOneOrNull()
+
+    /**
+     * Creates an income/expense category or subcategory. Central validation
+     * (type, name, uniqueness, parent rules, depth ≤ 2) — the UI only
+     * renders what this layer decides.
+     */
+    fun createCategory(
+        name: String,
+        type: String,
+        parentId: Long?,
+        currencyCode: String,
+    ): Long {
+        val clean = normalizeName(name)
+        if (clean.isEmpty()) throw CategoryRuleError("category name cannot be empty")
+        if (type != "income" && type != "expense") {
+            throw CategoryRuleError("only income/expense categories are user-manageable")
+        }
+        db.accountQueries.selectAccountByName(clean).executeAsOneOrNull()?.let {
+            throw CategoryRuleError("an account named '$clean' already exists")
+        }
+        val parent =
+            parentId?.let { id ->
+                val row =
+                    db.accountQueries.selectAccountById(id).executeAsOneOrNull()
+                        ?: throw CategoryRuleError("parent category does not exist")
+                if (row.type != type) throw CategoryRuleError("a subcategory must match its parent's type")
+                if (row.archived_at != null) throw CategoryRuleError("cannot nest under an archived category")
+                if (row.parent_id != null) throw CategoryRuleError("categories nest at most two levels")
+                row
+            }
+        val now = clock()
+        return db.transactionWithResult {
+            db.accountQueries.insertAccount(
+                name = clean,
+                type = type,
+                subtype = null,
+                currency_code = currencyCode,
+                parent_id = parentId,
+                icon = null,
+                color = null,
+                sort_order = 0,
+                created_at = now,
+                updated_at = now,
+            )
+            db.accountQueries.lastInsertRowId().executeAsOne()
+        }
+    }
+
+    /** Display-name change only — posting/account identity is untouched. */
+    fun renameCategory(
+        id: Long,
+        newName: String,
+    ) {
+        val clean = normalizeName(newName)
+        if (clean.isEmpty()) throw CategoryRuleError("category name cannot be empty")
+        val row =
+            db.accountQueries.selectAccountById(id).executeAsOneOrNull()
+                ?: throw CategoryRuleError("category does not exist")
+        db.accountQueries.selectAccountByName(clean).executeAsOneOrNull()?.let {
+            if (it.id != id) throw CategoryRuleError("an account named '$clean' already exists")
+        }
+        db.accountQueries.renameAccount(clean, clock(), id)
+        // The index stores account-name text; refresh it atomically.
+        reindexAll()
+    }
+
+    /** Archive = unselectable for new entries; history and reports keep it. */
+    fun archiveCategory(id: Long) {
+        db.accountQueries.selectAccountById(id).executeAsOneOrNull()
+            ?: throw CategoryRuleError("category does not exist")
+        db.accountQueries.archiveAccount(clock(), clock(), id)
+    }
+
+    fun unarchiveCategory(id: Long) {
+        db.accountQueries.selectAccountById(id).executeAsOneOrNull()
+            ?: throw CategoryRuleError("category does not exist")
+        db.accountQueries.unarchiveAccount(clock(), id)
+    }
+
+    fun setCategorySortOrder(
+        id: Long,
+        sortOrder: Long,
+    ) {
+        db.accountQueries.selectAccountById(id).executeAsOneOrNull()
+            ?: throw CategoryRuleError("category does not exist")
+        db.accountQueries.updateAccountSortOrder(sortOrder, clock(), id)
+    }
+
+    /**
+     * Merge = view-level folding (ADR-0004): the source is archived and
+     * marked `merged_into:<targetId>` in its free subtype column; the
+     * journal is untouched (INV-7). Reports/filters/pickers fold source
+     * history onto the target; search hits under either name.
+     */
+    fun mergeCategory(
+        sourceId: Long,
+        targetId: Long,
+    ) {
+        if (sourceId == targetId) throw CategoryRuleError("cannot merge a category into itself")
+        val source =
+            db.accountQueries.selectAccountById(sourceId).executeAsOneOrNull()
+                ?: throw CategoryRuleError("source category does not exist")
+        val target =
+            db.accountQueries.selectAccountById(targetId).executeAsOneOrNull()
+                ?: throw CategoryRuleError("target category does not exist")
+        if (source.type !in listOf("income", "expense") || target.type != source.type) {
+            throw CategoryRuleError("categories can only merge within the same income/expense type")
+        }
+        if (target.subtype?.startsWith(MERGE_SUBTYPE_PREFIX) == true) {
+            throw CategoryRuleError("the target is itself merged; merge into a live category")
+        }
+        // A LIVE child under a merged-away parent would be an incoherent
+        // picker state; archived children keep their own history untouched.
+        if (db.accountQueries.selectActiveChildCount(sourceId).executeAsOne() > 0) {
+            throw CategoryRuleError("archive, merge or move the active subcategories first")
+        }
+        db.accountQueries.markMergedInto(
+            "$MERGE_SUBTYPE_PREFIX$targetId",
+            clock(),
+            clock(),
+            sourceId,
+        )
+        // Index text now folds source→target so search hits under either name.
+        reindexAll()
+    }
+
+    /** The fold target of a merged-away category, or null when live. */
+    fun categoryFoldTarget(accountId: Long): Long? =
+        db.accountQueries
+            .selectAccountById(accountId)
+            .executeAsOneOrNull()
+            ?.subtype
+            ?.takeIf { it.startsWith(MERGE_SUBTYPE_PREFIX) }
+            ?.removePrefix(MERGE_SUBTYPE_PREFIX)
+            ?.toLongOrNull()
+
+    /** Recent-first, type-scoped category ids for the entry picker. */
+    fun recentCategoryIds(
+        type: String,
+        limit: Long = 8,
+    ): List<Long> =
+        db.postingQueries
+            .selectRecentCategoryIds(type, limit)
+            .executeAsList()
+            .map { it.account_id }
+
+    /** Per-category posted totals with merge folding applied at query level. */
+    fun categoryTotals(type: String): Map<Long, Long> {
+        val totals = mutableMapOf<Long, Long>()
+        db.accountQueries.selectAllCategoriesByType(type).executeAsList().forEach { row ->
+            val sum =
+                db.postingQueries
+                    .postingsLedgerForAccount(row.id)
+                    .executeAsList()
+                    .filter { it.currency_code == baseCurrencyCode() }
+                    .sumOf { if (row.type == "income") it.amount_base_minor else -it.amount_base_minor }
+            val key = categoryFoldTarget(row.id) ?: row.id
+            totals[key] = (totals[key] ?: 0L) + sum
+        }
+        return totals
+    }
+
+    // -- S-013: tags (metadata lenses — never accounts, never balances) --------
+
+    fun allTags(): List<Tag> = db.tagQueries.selectAllTags().executeAsList()
+
+    fun tagsForTxn(txnId: Long): List<Tag> = db.tagQueries.selectTagsForTxn(txnId).executeAsList()
+
+    /** Assigns tags to an EXISTING txn (metadata edit; journal untouched).
+     *  Per-row index update: old text == current DB state before the change. */
+    fun addTagsToTxn(
+        txnId: Long,
+        rawNames: List<String>,
+    ) {
+        if (rawNames.isEmpty()) return
+        db.transaction {
+            val before = indexTextFor(txnId)
+            db.search_indexQueries.deleteIndexRow(
+                rowid = txnId,
+                txn_id = txnId.toString(),
+                note = before.first,
+                payee = before.second,
+                category = before.third,
+                tag = before.fourth,
+            )
+            linkTags(txnId, rawNames)
+            val after = indexTextFor(txnId)
+            db.search_indexQueries.insertIndexRow(
+                rowid = txnId,
+                txn_id = txnId.toString(),
+                note = after.first,
+                payee = after.second,
+                category = after.third,
+                tag = after.fourth,
+            )
+        }
+    }
+
+    /** Removes one tag assignment; balances cannot move (no posting path). */
+    fun removeTagFromTxn(
+        txnId: Long,
+        tagId: Long,
+    ) {
+        db.transaction {
+            val before = indexTextFor(txnId)
+            db.search_indexQueries.deleteIndexRow(
+                rowid = txnId,
+                txn_id = txnId.toString(),
+                note = before.first,
+                payee = before.second,
+                category = before.third,
+                tag = before.fourth,
+            )
+            db.tagQueries.deleteTxnTag(txnId, tagId)
+            val after = indexTextFor(txnId)
+            db.search_indexQueries.insertIndexRow(
+                rowid = txnId,
+                txn_id = txnId.toString(),
+                note = after.first,
+                payee = after.second,
+                category = after.third,
+                tag = after.fourth,
+            )
+        }
+    }
+
+    fun renameTag(
+        tagId: Long,
+        newName: String,
+    ) {
+        val clean = normalizeName(newName)
+        if (clean.isEmpty()) throw CategoryRuleError("tag name cannot be empty")
+        db.tagQueries.selectTagById(tagId).executeAsOneOrNull()
+            ?: throw CategoryRuleError("tag does not exist")
+        db.tagQueries
+            .selectAllTags()
+            .executeAsList()
+            .firstOrNull {
+                it.name.lowercase() == clean.lowercase() && it.id != tagId
+            }?.let { throw CategoryRuleError("a tag named '$clean' already exists") }
+        db.tagQueries.renameTag(clean, tagId)
+        reindexAll()
+    }
+
+    /** Physical delete ONLY for genuinely unused tags — history is safe. */
+    fun deleteUnusedTag(tagId: Long) {
+        db.tagQueries.selectTagById(tagId).executeAsOneOrNull()
+            ?: throw CategoryRuleError("tag does not exist")
+        val deleted = db.tagQueries.deleteTagIfUnused(tagId).value
+        if (deleted <= 0) throw CategoryRuleError("tag is assigned to transactions; remove the assignments first")
+    }
+
+    // -- S-013: payees (minimum capture; the directory stays P1) ---------------
+
+    fun allPayees(): List<Payee> = db.payeeQueries.selectAllPayees().executeAsList()
+
+    fun payeeNameForTxn(txnId: Long): String? =
+        db.payeeQueries
+            .selectPayeeForTxn(txnId)
+            .executeAsOneOrNull()
+            ?.name
+
+    /** Public wrapper: full rebuild of the contentless index (rare,
+     *  management-time operations — rename/merge/tag rename). */
+    fun reindexAll() {
+        db.transaction { rebuildSearchIndex() }
+    }
+
+    private fun baseCurrencyCode(): String {
+        val code = setting("book.base_currency")
+        return code ?: "INR"
+    }
+
+    private fun normalizeName(raw: String): String = raw.trim().replace(Regex("\\s+"), " ")
 
     /**
      * The repository's canonical idempotency payload: an injective function
@@ -785,6 +1185,9 @@ class JournalRepository(
     private companion object {
         const val UNKNOWN_ACCOUNT = "?"
 
+        /** ADR-0004: subtype marker carrying the merge fold target. */
+        const val MERGE_SUBTYPE_PREFIX = "merged_into:"
+
         /** Sanitizer bounds (S-010): input beyond these degrades to empty. */
         const val MAX_QUERY_LENGTH = 256
         const val MAX_TOKENS = 8
@@ -802,3 +1205,22 @@ class JournalRepository(
 class DuplicateAccountError(
     val name: String,
 ) : RepositoryError("an account named '$name' already exists")
+
+/** S-013 metadata riding the atomic post transaction (ADR-0004 seam). */
+data class PostMetadata(
+    val payeeName: String?,
+    val tags: List<String>,
+)
+
+/** The computed searchable text of one posted txn (single source of truth). */
+internal data class ComputedIndexText(
+    val first: String,
+    val second: String,
+    val third: String,
+    val fourth: String,
+)
+
+/** A category/tag/payee rule the domain layer refuses (plain-language). */
+class CategoryRuleError(
+    message: String,
+) : RepositoryError(message)

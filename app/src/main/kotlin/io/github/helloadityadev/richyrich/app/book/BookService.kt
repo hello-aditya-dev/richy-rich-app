@@ -3,6 +3,7 @@ package io.github.helloadityadev.richyrich.app.book
 import io.github.helloadityadev.richyrich.core.database.RichyRichDatabase
 import io.github.helloadityadev.richyrich.core.database.repo.JournalRepository
 import io.github.helloadityadev.richyrich.core.database.repo.LedgerRow
+import io.github.helloadityadev.richyrich.core.database.repo.PostMetadata
 import io.github.helloadityadev.richyrich.domain.model.AccountType
 import io.github.helloadityadev.richyrich.domain.model.Posting
 import io.github.helloadityadev.richyrich.domain.model.Side
@@ -44,6 +45,8 @@ class BookService(
         val currencyCode: String,
         val balanceMinor: Long,
         val archived: Boolean = false,
+        /** S-013: parent category id for subcategory display (null = root). */
+        val parentId: Long? = null,
     )
 
     data class DashboardTotals(
@@ -64,6 +67,10 @@ class BookService(
         val secondaryAccount: String,
         val date: LocalDate = LocalDate.now(),
         val note: String? = null,
+        /** S-013 minimum payee capture (local plain data; directory is P1). */
+        val payeeName: String? = null,
+        /** S-013 tag lenses — never affect balances (ADR-0004). */
+        val tags: List<String> = emptyList(),
     )
 
     sealed interface PostError {
@@ -74,21 +81,30 @@ class BookService(
         class Invalid(
             val reason: String,
         ) : PostError
+
+        /** S-013: archived/merged/wrong-type category used on a new entry. */
+        class BadCategory(
+            val reason: String,
+        ) : IllegalStateException(reason),
+            PostError
     }
 
     // ------------------------------------------------------------ accounts
 
     /** Lists accounts with live journal-derived balances (INV-6). */
-    fun accounts(): List<AccountView> =
-        repo.accountTotals().map { t ->
+    fun accounts(): List<AccountView> {
+        val parents = repo.accountParentIds()
+        return repo.accountTotals().map { t ->
             AccountView(
                 id = t.accountId,
                 name = t.name,
                 type = t.type,
                 currencyCode = t.currencyCode,
                 balanceMinor = t.balanceMinor,
+                parentId = parents[t.accountId],
             )
         }
+    }
 
     /**
      * Creates an account with an opening balance posted to the journal
@@ -187,6 +203,11 @@ class BookService(
                 },
             )
         }
+        try {
+            validateCategoryUse(draft, accounts)
+        } catch (e: PostError.BadCategory) {
+            return Result.failure(e)
+        }
         val lines =
             when (draft.type) {
                 TxnType.INCOME -> {
@@ -271,10 +292,35 @@ class BookService(
                 postings = lines,
             )
         return try {
-            repo.post(txn, accounts)
+            repo.post(txn, accounts, PostMetadata(draft.payeeName, draft.tags))
             Result.success(txn)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    /**
+     * S-013: central category-use rule — income/expense entries must use
+     * an ACTIVE, non-merged category account of the matching flow type;
+     * transfers carry no income/expense category semantics. The entry UI
+     * only renders what this layer decides.
+     */
+    private fun validateCategoryUse(
+        draft: EntryDraft,
+        accounts: Map<String, Long>,
+    ) {
+        if (draft.type != TxnType.INCOME && draft.type != TxnType.EXPENSE) return
+        val required = if (draft.type == TxnType.INCOME) "income" else "expense"
+        val id = accounts[draft.secondaryAccount] ?: return
+        val row = repo.accountById(id) ?: return
+        if (row.type != required) {
+            throw PostError.BadCategory("expected an $required category for this entry")
+        }
+        if (row.archived_at != null) {
+            throw PostError.BadCategory("'${row.name}' is archived and cannot take new entries")
+        }
+        if (repo.categoryFoldTarget(id) != null) {
+            throw PostError.BadCategory("'${row.name}' was merged and cannot take new entries")
         }
     }
 
@@ -293,6 +339,7 @@ class BookService(
                     return Result.failure(IllegalArgumentException("unknown account: $a"))
                 }
             }
+            validateCategoryUse(draft, accounts)
             val lines =
                 when (draft.type) {
                     TxnType.INCOME -> {
@@ -371,7 +418,7 @@ class BookService(
                     note = draft.note,
                     postings = lines,
                 )
-            repo.post(txn, accounts)
+            repo.post(txn, accounts, PostMetadata(draft.payeeName, draft.tags))
             Result.success(txn)
         } catch (e: Exception) {
             Result.failure(e)
