@@ -54,6 +54,10 @@ hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", ve
 # transitive host is required by BiometricPrompt's FragmentActivity binding.
 androidx-biometric = { module = "androidx.biometric:biometric", version = "1.1.0" }
 androidx-fragment = { module = "androidx.fragment:fragment-ktx", version = "1.9.2" }
+# Bouncy Castle: the maintained pure-Java provider for Argon2id
+# (SECURITY_ARCHITECTURE.md § 3 "standard Argon2id implementation"; no
+# custom cryptography). Also supplies AES-GCM fallbacks on exotic JVMs.
+bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version = "1.83" }
 kotlinx-collections-immutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable", version = "0.4.0" }
 
 [plugins]

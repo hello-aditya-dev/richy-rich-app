@@ -38,6 +38,9 @@ dependencies {
 
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.sqldelight.sqlite.driver)
+    // Track 2.3 spike: Argon2id measurements (ADR-0003); the provider is
+    // also the production KDF dependency for the backup container (2.4).
+    implementation(libs.bouncycastle)
 }
 
 tasks.test {
