@@ -35,7 +35,7 @@ class JournalRepositoryTest {
         driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         db = RichyRichDatabase(driver)
         RichyRichDatabase.Schema.create(driver)
-        repo = JournalRepository(db, clock = { 42L })
+        repo = JournalRepository(db, driver, clock = { 42L })
         repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
         for (name in listOf("Assets:Bank", "Assets:Cash", "Income:Salary", "Expenses:Food")) {
             val type =
@@ -204,7 +204,7 @@ class JournalRepositoryTest {
         val reopenedDriver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         try {
             val reopenedDb = RichyRichDatabase(reopenedDriver)
-            val reopenedRepo = JournalRepository(reopenedDb, clock = { 42L })
+            val reopenedRepo = JournalRepository(reopenedDb, driver, clock = { 42L })
             assertEquals(2L, reopenedRepo.countTxns())
             assertEquals(4L, reopenedRepo.countPostings())
             assertEquals(200_000L, reopenedRepo.accountTotals().first { it.name == "Assets:Bank" }.balanceMinor)
@@ -222,7 +222,7 @@ class JournalRepositoryTest {
         // two independent connections race the same idempotency key
         val otherDriver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         try {
-            val otherRepo = JournalRepository(RichyRichDatabase(otherDriver), clock = { 42L })
+            val otherRepo = JournalRepository(RichyRichDatabase(otherDriver), otherDriver, clock = { 42L })
             val first = repo.post(incomeTxn("t1", "race-key"), accountIds)
             val second = otherRepo.post(incomeTxn("t1", "race-key"), accountIds)
             // whichever lost the race replays the winner — exactly one row exists
@@ -238,7 +238,7 @@ class JournalRepositoryTest {
     @Test fun crossConnectionConflictingPayloadIsRejected() {
         val otherDriver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         try {
-            val otherRepo = JournalRepository(RichyRichDatabase(otherDriver), clock = { 42L })
+            val otherRepo = JournalRepository(RichyRichDatabase(otherDriver), otherDriver, clock = { 42L })
             repo.post(incomeTxn("t1", "race-key"), accountIds)
             assertFailsWith<DuplicateKeyError> {
                 otherRepo.post(incomeTxn("t2", "race-key", amount = 555), accountIds)

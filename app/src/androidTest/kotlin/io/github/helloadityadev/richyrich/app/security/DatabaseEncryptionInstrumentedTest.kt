@@ -72,7 +72,7 @@ class DatabaseEncryptionInstrumentedTest {
                     ),
             )
         val db = RichyRichDatabase(driver)
-        val repo = JournalRepository(db)
+        val repo = JournalRepository(db, driver)
         repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
         repo.setSetting("book.base_currency", "INR")
         repo.addAccount("Assets:Cash", "asset", null, "INR")
@@ -90,7 +90,7 @@ class DatabaseEncryptionInstrumentedTest {
                     ),
             )
         val db2 = RichyRichDatabase(driver2)
-        val repo2 = JournalRepository(db2)
+        val repo2 = JournalRepository(db2, driver2)
         assertEquals(1L, repo2.accountCount())
         driver2.close()
     }

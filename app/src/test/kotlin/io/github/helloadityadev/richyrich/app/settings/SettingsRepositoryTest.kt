@@ -42,7 +42,7 @@ class SettingsRepositoryTest {
         driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         db = RichyRichDatabase(driver)
         RichyRichDatabase.Schema.create(driver)
-        repo = JournalRepository(db) { fakeNow }
+        repo = JournalRepository(db, driver) { fakeNow }
         return SettingsRepository(repo) { fakeNow }
     }
 
@@ -143,7 +143,7 @@ internal fun seededJournalRepository(): Triple<SqlDriver, RichyRichDatabase, Jou
     val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
     val db = RichyRichDatabase(driver)
     RichyRichDatabase.Schema.create(driver)
-    val repo = JournalRepository(db)
+    val repo = JournalRepository(db, driver)
     repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
     repo.setSetting(SettingsRepository.KEY_BASE_CURRENCY, "INR")
     repo.addAccount("Assets:Cash", "asset", null, "INR")

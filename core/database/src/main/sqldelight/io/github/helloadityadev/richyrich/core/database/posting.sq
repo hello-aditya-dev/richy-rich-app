@@ -136,10 +136,12 @@ FROM posting p JOIN txn t ON t.id = p.txn_id JOIN account a ON a.id = p.account_
 WHERE t.status = 'posted' AND p.account_id = ?
 ORDER BY t.date_local, t.id, p.sort_order, p.id;
 
--- Global search (S-009 Slice 6): matches transaction notes and account
--- names via the joined tables. (The FTS5 table is contentless and not
--- yet populated; population arrives with the FTS track — this query is
--- the interim honest path over real data.)
+-- Global search (S-010 Sprint 1): the FTS5 path. `search_index` is
+-- maintained atomically by the repository (insert on post, rebuild on
+-- restore); this query hydrates matched txn ids to ledger rows. Retained
+-- LIKE fallback below for empty-index diagnostics and the non-FTS oracle
+-- in tests.
+
 searchPostings:
 SELECT t.date_local AS date_local, t.guid AS txn_guid, t.txn_type AS txn_type, t.id AS txn_db_id,
        p.account_id AS account_id, a.name AS account_name, p.side AS side, p.amount_minor AS amount_minor,

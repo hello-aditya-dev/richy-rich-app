@@ -26,7 +26,7 @@ class AccountHistoryTest {
     fun setUp() {
         driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         RichyRichDatabase.Schema.create(driver)
-        repo = JournalRepository(RichyRichDatabase(driver))
+        repo = JournalRepository(RichyRichDatabase(driver), driver)
         repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
         repo.setSetting("book.base_currency", "INR")
         book = BookService(repo)

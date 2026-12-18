@@ -67,11 +67,19 @@ data class LedgerRow(
  *   (INV-7).
  * - Balances are never stored: every derived value is computed from the
  *   postings (INV-6) via the derived-query surface used by 1.8 parity.
+ *
+ * S-010: 33 functions — the single persistence boundary by design
+ * (APPLICATION_STRUCTURE.md); splitting it would scatter transaction
+ * ownership. TooManyFunctions is suppressed here for that reason.
  */
+@Suppress("TooManyFunctions")
 class JournalRepository(
-    private val db: RichyRichDatabase,
+    db: RichyRichDatabase,
+    private val driver: app.cash.sqldelight.db.SqlDriver,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
+    private val db: RichyRichDatabase = db
+
     // -- setup -----------------------------------------------------------------
 
     fun seedCurrency(
@@ -222,11 +230,34 @@ class JournalRepository(
                     occurred_at = now,
                     payload_json = "{}",
                 )
+                insertSearchIndexRow(txnId, txn)
                 PersistedTxn(txnId, txn.guid, replayed = false)
             }
         } catch (e: SQLException) {
             throw ConstraintViolation(e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    /**
+     * S-010 Sprint 1 — one index row per POSTED txn, inserted inside the
+     * post transaction so the index can never lag the journal. Indexed
+     * text: the note plus every distinct account name the entry touches
+     * (categories ARE accounts, D-012). Reversals and voids are ordinary
+     * posted txns, so audit history stays searchable by construction.
+     */
+    private fun insertSearchIndexRow(
+        txnId: Long,
+        txn: Txn,
+    ) {
+        val accountNames = txn.postings.map { it.account }.distinct()
+        db.search_indexQueries.insertIndexRow(
+            rowid = txnId,
+            txn_id = txnId.toString(),
+            note = txn.note.orEmpty(),
+            payee = "",
+            category = accountNames.joinToString(" "),
+            tag = "",
+        )
     }
 
     private fun resolveTxnId(guid: String): Long =
@@ -335,30 +366,94 @@ class JournalRepository(
     }
 
     /**
-     * Global search (S-009 Slice 6): postings whose transaction note or
-     * account name matches the query (case-insensitive via SQL LIKE's
-     * ASCII folding; the FTS5 index arrives with its population track).
+     * Global search (S-010 Sprint 1): FTS5 over `search_index` (note +
+     * account/category names). The query is sanitized to FTS5-safe
+     * tokens — raw user input NEVER reaches the MATCH expression, so
+     * `100%`, quotes and SQL-injection-like text are inert. Results are
+     * txn-grain (one row per matching transaction) and hydrated from the
+     * journal like every other derived view.
      */
     fun searchPostings(
         query: String,
         limit: Long = 100,
     ): List<LedgerRow> {
-        val q = "%$query%"
-        return db.postingQueries.searchPostings(q, q, limit).executeAsList().map { row ->
-            LedgerRow(
-                dateLocal = row.date_local,
-                txnGuid = row.txn_guid,
-                txnType = row.txn_type,
-                txnDbId = row.txn_db_id,
-                accountId = row.account_id,
-                accountName = row.account_name,
-                side = row.side,
-                amountMinor = row.amount_minor,
-                currencyCode = row.currency_code,
-                amountBaseMinor = row.amount_base_minor,
-                runningSigned = 0L,
-            )
+        val ftsQuery = sanitizeFtsQuery(query) ?: return emptyList()
+        val txnIds =
+            db.search_indexQueries
+                .matchTxnIds(ftsQuery, limit)
+                .executeAsList()
+                .distinct()
+        if (txnIds.isEmpty()) return emptyList()
+        return postingsForTxnIds(txnIds)
+    }
+
+    /**
+     * Hydrate matched txn ids to ledger rows. Ids are integers produced
+     * by the FTS index itself (never user input), each bound as a
+     * parameter into a temporary `IN (?,?,...)` statement — no string
+     * interpolation of values.
+     */
+    private fun postingsForTxnIds(txnIds: List<Long>): List<LedgerRow> {
+        require(txnIds.isNotEmpty())
+        val placeholders = txnIds.joinToString(",") { "?" }
+        val sql =
+            "SELECT t.date_local AS date_local, t.guid AS txn_guid, t.txn_type AS txn_type, t.id AS txn_db_id, " +
+                "p.account_id AS account_id, a.name AS account_name, p.side AS side, p.amount_minor AS amount_minor, " +
+                "p.currency_code AS currency_code, p.amount_base_minor AS amount_base_minor " +
+                "FROM posting p JOIN txn t ON t.id = p.txn_id JOIN account a ON a.id = p.account_id " +
+                "WHERE t.status = 'posted' AND t.id IN ($placeholders) " +
+                "ORDER BY t.date_local DESC, t.id DESC, p.sort_order, p.id"
+        val mapper: (app.cash.sqldelight.db.SqlCursor) -> app.cash.sqldelight.db.QueryResult<List<LedgerRow>> =
+            { cursor ->
+                val rows = mutableListOf<LedgerRow>()
+                while (cursor.next().value) {
+                    rows +=
+                        LedgerRow(
+                            dateLocal = cursor.getString(0) ?: "",
+                            txnGuid = cursor.getString(1) ?: "",
+                            txnType = cursor.getString(2) ?: "",
+                            txnDbId = cursor.getLong(3) ?: 0L,
+                            accountId = cursor.getLong(4) ?: 0L,
+                            accountName = cursor.getString(5) ?: "",
+                            side = cursor.getString(6) ?: "",
+                            amountMinor = cursor.getLong(7) ?: 0L,
+                            currencyCode = cursor.getString(8) ?: "",
+                            amountBaseMinor = cursor.getLong(9) ?: 0L,
+                            runningSigned = 0L,
+                        )
+                }
+                app.cash.sqldelight.db.QueryResult
+                    .Value(rows)
+            }
+        val binder: (app.cash.sqldelight.db.SqlPreparedStatement) -> Unit = { stmt ->
+            txnIds.forEachIndexed { i, id -> stmt.bindLong(i, id) }
         }
+        return driver.executeQuery(2, sql, mapper, txnIds.size, binder).value
+    }
+
+    /**
+     * S-010 Sprint 1: FTS5 tokenizer equivalence with the sanitizer.
+     * Raw input is NOT safe as a MATCH expression (quotes, `%`, `-`,
+     * operators are expression syntax); only simple alphanumeric tokens
+     * are passed through, quoted, with our own trailing prefix `*`, and
+     * OR-joined. Any input that yields no safe token (empty,
+     * punctuation-only, huge, injection attempts) degrades to an empty
+     * result — never an error surface.
+     */
+    private fun sanitizeFtsQuery(raw: String): String? {
+        if (raw.isBlank() || raw.length > MAX_QUERY_LENGTH) return null
+        val tokens =
+            raw
+                .split(FTS_TOKEN_BOUNDARY)
+                .filter { it.isNotBlank() }
+                .map { token ->
+                    val cleaned = token.filter { it.isLetterOrDigit() || it == '_' }
+                    if (cleaned.isBlank()) null else cleaned
+                }.filterNotNull()
+                .distinct()
+                .take(MAX_TOKENS)
+        if (tokens.isEmpty()) return null
+        return tokens.joinToString(" OR ") { "\"$it\"*" }
     }
 
     fun countTxns(): Long = db.txnQueries.countTxns().executeAsOne()
@@ -556,11 +651,50 @@ class JournalRepository(
                     value_ = journal.baseCurrency,
                     updated_at = clock(),
                 )
+                rebuildSearchIndex()
                 true
             }
         } catch (e: Exception) {
             false
         }
+
+    /**
+     * S-010 Sprint 1: full index rebuild — used by restore and any future
+     * migration. Contentless FTS5 has no stored content to preserve, so
+     * the rebuild is `delete-all` + one insert per posted txn, INSIDE the
+     * caller's transaction (the restore transaction): either the whole
+     * index matches the restored book, or nothing changed at all.
+     */
+    private fun rebuildSearchIndex() {
+        // FTS5 'delete-all' command row: SQLDelight's grammar rejects it,
+        // so it goes through the raw driver — still INSIDE the restore
+        // transaction (the repository is the transaction owner here).
+        driver.execute(0, "INSERT INTO search_index(search_index) VALUES('delete-all')", 0) { }
+        db.txnQueries
+            .selectAllTxnsOrdered()
+            .executeAsList()
+            .filter { it.status == "posted" }
+            .forEach { row ->
+                val accountNames =
+                    db.postingQueries
+                        .selectPostingsForTxn(row.id)
+                        .executeAsList()
+                        .mapNotNull { posting ->
+                            db.accountQueries
+                                .selectAccountById(posting.account_id)
+                                .executeAsOneOrNull()
+                                ?.name
+                        }.distinct()
+                db.search_indexQueries.insertIndexRow(
+                    rowid = row.id,
+                    txn_id = row.id.toString(),
+                    note = row.note.orEmpty(),
+                    payee = "",
+                    category = accountNames.joinToString(" "),
+                    tag = "",
+                )
+            }
+    }
 
     private fun idForGuid(guid: String): Long? =
         db.txnQueries
@@ -628,6 +762,17 @@ class JournalRepository(
 
     private companion object {
         const val UNKNOWN_ACCOUNT = "?"
+
+        /** Sanitizer bounds (S-010): input beyond these degrades to empty. */
+        const val MAX_QUERY_LENGTH = 256
+        const val MAX_TOKENS = 8
+
+        /**
+         * Split on whitespace plus the punctuation FTS5 treats as
+         * expression syntax; only letters/digits/underscore survive
+         * inside each token.
+         */
+        val FTS_TOKEN_BOUNDARY = Regex("[\\s,;:!?.()\\[\\]{}<>|+\\-*/&^\"'=]+")
     }
 }
 

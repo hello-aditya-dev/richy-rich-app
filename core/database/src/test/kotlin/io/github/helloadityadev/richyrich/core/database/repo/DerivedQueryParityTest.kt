@@ -27,7 +27,7 @@ import kotlin.test.assertEquals
 class DerivedQueryParityTest {
     private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
     private val db = RichyRichDatabase(driver)
-    private val repo = JournalRepository(db, clock = { 42L })
+    private val repo = JournalRepository(db, driver, clock = { 42L })
 
     private lateinit var journal: Journal
     private lateinit var accountIdByName: Map<String, Long>

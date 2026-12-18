@@ -42,7 +42,7 @@ class EncryptionSpikeTest {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         val db = RichyRichDatabase(driver)
         RichyRichDatabase.Schema.create(driver)
-        val repo = JournalRepository(db)
+        val repo = JournalRepository(db, driver)
         repo.seedCurrency("INR", 2, "₹", "Indian Rupee")
         val accountIds =
             mapOf(

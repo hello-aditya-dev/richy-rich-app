@@ -1,6 +1,10 @@
 -- FTS over user text for search (SRC-01). Contentless: rows are maintained
--- by the repository layer on post; rebuilt on migration. Population
--- strategy + queries arrive with Track 3.7 (global search).
+-- by the repository layer on post; rebuilt on migration.
+-- S-010 population strategy: postings are immutable (INV-7) and void =
+-- a NEW linked reversal txn, so indexed rows are append-only on the
+-- journal — insert on post inside the post transaction; full rebuild on
+-- restore/migration. Contentless delete requires the exact old values,
+-- which the repository supplies (see deleteIndexRow).
 CREATE VIRTUAL TABLE search_index USING fts5(
   txn_id,
   note,
@@ -9,3 +13,31 @@ CREATE VIRTUAL TABLE search_index USING fts5(
   tag,
   content=''
 );
+
+-- Contentless-FTS5 delete: the special 'delete' command row. The values
+-- MUST equal what was inserted for that rowid, or the index corrupts.
+deleteIndexRow:
+INSERT INTO search_index(search_index, rowid, txn_id, note, payee, category, tag)
+VALUES ('delete', ?, ?, ?, ?, ?, ?);
+
+-- Insert one index row for a posted txn.
+insertIndexRow:
+INSERT INTO search_index(rowid, txn_id, note, payee, category, tag)
+VALUES (?, ?, ?, ?, ?, ?);
+
+countIndexRows:
+SELECT COUNT(*) FROM search_index;
+
+-- Empty the index inside a rebuild/restore transaction (contentless tables
+-- have no stored content; repopulation follows immediately). SQLDelight's
+-- grammar cannot parse the FTS5 'delete-all' command row, so the repository
+-- issues it through the raw driver escape hatch inside its transaction.
+
+
+-- Sanitized match: the ROWID (== the txn table's rowid, guaranteed by
+-- insertIndexRow) per matching transaction. Contentless FTS5 stores NO
+-- column values — selecting txn_id would always return NULL — so the
+-- rowid IS the match result. The repository passes only sanitized tokens
+-- here (never raw user input).
+matchTxnIds:
+SELECT rowid AS txn_id FROM search_index WHERE search_index MATCH ? LIMIT ?;

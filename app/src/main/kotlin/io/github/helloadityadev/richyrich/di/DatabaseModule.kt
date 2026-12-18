@@ -43,25 +43,30 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    fun provideDatabase(
+    fun provideDatabaseDriver(
         @ApplicationContext context: Context,
-    ): RichyRichDatabase {
+    ): app.cash.sqldelight.db.SqlDriver {
         val keyManager = DatabaseKeyManager(context)
         val key = keyManager.databaseKey()
         migrateLegacyPlaintextDatabase(context, key)
-        return RichyRichDatabase(
-            AndroidSqliteDriver(
-                schema = RichyRichDatabase.Schema,
-                context = context,
-                name = DATABASE_NAME,
-                factory = SupportOpenHelperFactory(key),
-            ),
+        return AndroidSqliteDriver(
+            schema = RichyRichDatabase.Schema,
+            context = context,
+            name = DATABASE_NAME,
+            factory = SupportOpenHelperFactory(key),
         )
     }
 
     @Provides
     @Singleton
-    fun provideJournalRepository(database: RichyRichDatabase): JournalRepository = JournalRepository(database)
+    fun provideDatabase(driver: app.cash.sqldelight.db.SqlDriver): RichyRichDatabase = RichyRichDatabase(driver)
+
+    @Provides
+    @Singleton
+    fun provideJournalRepository(
+        database: RichyRichDatabase,
+        driver: app.cash.sqldelight.db.SqlDriver,
+    ): JournalRepository = JournalRepository(database, driver)
 
     /**
      * One-time upgrade path from pre-encryption builds.
