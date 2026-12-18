@@ -41,6 +41,7 @@ data class LedgerRow(
     val txnType: String,
     val txnDbId: Long,
     val accountId: Long,
+    val accountName: String,
     val side: String,
     val amountMinor: Long,
     val currencyCode: String,
@@ -130,6 +131,13 @@ class JournalRepository(
             .selectAllAccounts()
             .executeAsList()
             .associate { it.name to it.id }
+
+    /** Null-returning variant for existence checks. */
+    fun accountIdOrNull(name: String): Long? =
+        db.accountQueries
+            .selectAccountByName(name)
+            .executeAsOneOrNull()
+            ?.id
 
     fun accountId(name: String): Long =
         db.accountQueries
@@ -285,6 +293,7 @@ class JournalRepository(
                 txnType = row.txn_type,
                 txnDbId = row.txn_db_id,
                 accountId = row.account_id,
+                accountName = row.account_name,
                 side = row.side,
                 amountMinor = row.amount_minor,
                 currencyCode = row.currency_code,

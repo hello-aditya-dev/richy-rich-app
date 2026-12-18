@@ -65,6 +65,7 @@ import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
 fun RichyRichAppShell(
     startTab: RRTab = RRTab.HOME,
     tabContent: @Composable (RRTab) -> Unit,
+    entrySheet: @Composable (onDismiss: () -> Unit) -> Unit = { _ -> },
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(startTab) }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -93,7 +94,7 @@ fun RichyRichAppShell(
             onDismissRequest = { sheetOpen = false },
             shape = RRShape.Large,
         ) {
-            EntrySheetContent(onDismiss = { sheetOpen = false })
+            entrySheet { sheetOpen = false }
         }
     }
 }

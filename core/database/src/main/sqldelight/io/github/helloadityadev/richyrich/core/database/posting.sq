@@ -56,9 +56,9 @@ SELECT COUNT(*) FROM posting;
 -- (date, then insertion id, then line order — the documented tie-break).
 postingsLedger:
 SELECT t.date_local AS date_local, t.guid AS txn_guid, t.txn_type AS txn_type, t.id AS txn_db_id,
-       p.account_id AS account_id, p.side AS side, p.amount_minor AS amount_minor,
+       p.account_id AS account_id, a.name AS account_name, p.side AS side, p.amount_minor AS amount_minor,
        p.currency_code AS currency_code, p.amount_base_minor AS amount_base_minor
-FROM posting p JOIN txn t ON t.id = p.txn_id
+FROM posting p JOIN txn t ON t.id = p.txn_id JOIN account a ON a.id = p.account_id
 WHERE t.status = 'posted'
 ORDER BY t.date_local, t.id, p.sort_order, p.id;
 

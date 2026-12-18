@@ -12,6 +12,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.helloadityadev.richyrich.app.book.BookViewModel
+import io.github.helloadityadev.richyrich.app.book.ui.DashboardScreen
+import io.github.helloadityadev.richyrich.app.book.ui.LedgerScreen
 import io.github.helloadityadev.richyrich.app.lock.LockGateViewModel
 import io.github.helloadityadev.richyrich.app.lock.LockGateViewModelFactory
 import io.github.helloadityadev.richyrich.app.lock.LockState
@@ -25,28 +28,18 @@ import io.github.helloadityadev.richyrich.app.settings.ui.SettingsScreen
 import io.github.helloadityadev.richyrich.app.ui.RRTabScreen
 import io.github.helloadityadev.richyrich.app.ui.RichyRichAppShell
 import io.github.helloadityadev.richyrich.core.designsystem.RichyRichTheme
-import io.github.helloadityadev.richyrich.prototype.LedgerPrototypeScreen
 
 /**
  * Single-activity shell (blueprint: Navigation-Compose, single activity).
  *
- * Track 2.2: this activity is the lock's host —
- * - FLAG_SECURE is set whenever the PIN lock is enabled, so the content
- *   is hidden in the app switcher and on screenshots of a locked device
- *   (SECURITY_AND_PRIVACY acceptance 1);
- * - leaving the foreground relocks via the [LockGateViewModel] state
- *   machine (immediate-timeout behaviour; configurable timeouts arrive
- *   with the settings surface in Track 2.5);
- * - the lock screen composes OVER the shell (never replaces it, so
- *   tab state survives unlocking);
- * - cold start always begins locked whenever a PIN is set (the gate's
- *   initial state machine pass is a cold-start pass).
+ * Track 2.5: theme preference drives [RichyRichTheme]; More tab hosts
+ * the settings surface; first-run base-currency gate before the shell.
  *
- * Track 2.5: the theme preference (light/dark/system, persisted in the
- * settings table with the book) drives [RichyRichTheme] immediately;
- * the More tab hosts the full settings surface; first-run base-currency
- * setup is enforced before the shell appears (the book's base must exist
- * before the first account — finding F-006).
+ * S-008 Sprint C: the four tabs are REAL data surfaces — dashboard,
+ * ledger, insights (placeholder P1) and more (settings + accounts hub
+ * reachable from Home); the hero-add opens the real EntrySheet. The
+ * first-account setup runs after the base-currency choice so the book
+ * starts with a genuine opening balance.
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -57,17 +50,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val gate: LockGateViewModel = viewModel(factory = LockGateViewModelFactory.default(this))
             val settings: SettingsViewModel = viewModel()
-            val bookState by settings.bookState.collectAsState()
+            val book: BookViewModel = viewModel()
+            val bookState by book.state.collectAsState()
+            val settingsBook by settings.bookState.collectAsState()
             val lockState: LockState = gate.state.collectAsState().value
-            // FLAG_SECURE follows the lock: the privacy boundary is
-            // active exactly when the user asked for one.
             applySecureFlag(lockState.enabled)
             observeLockLifecycle(gate)
 
-            // Theme preference → immediate, persisted across restart
-            // (SETTINGS.md acceptance: theme updates immediately).
             val darkTheme =
-                when (bookState.theme) {
+                when (settingsBook.theme) {
                     SettingsRepository.ThemeMode.LIGHT -> {
                         false
                     }
@@ -82,30 +73,53 @@ class MainActivity : ComponentActivity() {
                 }
 
             RichyRichTheme(darkTheme = darkTheme) {
-                if (lockState.enabled && lockState.phase == LockState.Phase.Locked) {
-                    LockOverlayHost(gate = gate)
-                } else if (!bookState.isBaseCurrencyChosen) {
-                    FirstRunBaseCurrencyScreen(settingsViewModel = settings)
-                } else {
-                    RichyRichAppShell(
-                        startTab = RRTab.HOME,
-                        tabContent = { tab ->
-                            RRTabScreen(
-                                tab = tab,
-                                ledgerContent = { LedgerPrototypeScreen() },
-                                moreContent = {
-                                    SettingsScreen(
-                                        viewModel = settings,
-                                        lockSummary =
-                                            LockSummary(
-                                                enabled = lockState.enabled,
-                                                biometricAvailable = false,
-                                            ),
-                                    )
-                                },
-                            )
-                        },
-                    )
+                when {
+                    lockState.enabled && lockState.phase == LockState.Phase.Locked -> {
+                        LockOverlayHost(gate = gate)
+                    }
+
+                    !settingsBook.isBaseCurrencyChosen -> {
+                        FirstRunBaseCurrencyScreen(settingsViewModel = settings)
+                    }
+
+                    bookState.accounts.none { it.type == "asset" || it.type == "liability" } -> {
+                        io.github.helloadityadev.richyrich.app.book.ui.FirstAccountSetupScreen(
+                            bookViewModel = book,
+                        )
+                    }
+
+                    else -> {
+                        RichyRichAppShell(
+                            startTab = RRTab.HOME,
+                            tabContent = { tab ->
+                                RRTabScreen(
+                                    tab = tab,
+                                    ledgerContent = { LedgerScreen(viewModel = book) },
+                                    moreContent = {
+                                        SettingsScreen(
+                                            viewModel = settings,
+                                            lockSummary =
+                                                LockSummary(
+                                                    enabled = lockState.enabled,
+                                                    biometricAvailable = false,
+                                                ),
+                                        )
+                                    },
+                                    homeContent = { DashboardScreen(viewModel = book) },
+                                    insightsContent = {
+                                        io.github.helloadityadev.richyrich.app.book.ui
+                                            .AccountsScreen(viewModel = book)
+                                    },
+                                )
+                            },
+                            entrySheet = { onDismiss ->
+                                io.github.helloadityadev.richyrich.app.book.ui.EntrySheet(
+                                    viewModel = book,
+                                    onDismiss = onDismiss,
+                                )
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -125,8 +139,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Relocks when the activity leaves the foreground (the user left the
-     * app). `onStop` — not onPause — so quick overlays (notification
-     * shade, permission dialogs) never falsely relock.
+     * app). `onStop` - not onPause - so quick overlays never falsely relock.
      */
     private fun observeLockLifecycle(gate: LockGateViewModel) {
         lifecycle.addObserver(

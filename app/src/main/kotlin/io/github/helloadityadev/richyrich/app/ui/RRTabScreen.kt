@@ -31,6 +31,8 @@ fun RRTabScreen(
     tab: RRTab,
     ledgerContent: @Composable () -> Unit,
     moreContent: @Composable () -> Unit,
+    homeContent: @Composable () -> Unit,
+    insightsContent: @Composable () -> Unit = { InsightsPlaceholder() },
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -41,34 +43,10 @@ fun RRTabScreen(
         verticalArrangement = Arrangement.spacedBy(RRSpacing.Lg),
     ) {
         when (tab) {
-            RRTab.HOME -> DashboardPlaceholder()
+            RRTab.HOME -> homeContent()
             RRTab.LEDGER -> ledgerContent()
-            RRTab.INSIGHTS -> InsightsPlaceholder()
+            RRTab.INSIGHTS -> insightsContent()
             RRTab.MORE -> moreContent()
-        }
-    }
-}
-
-/** Home: the dashboard's shell until Track 3.8 — structure, no fake numbers. */
-@Composable
-private fun DashboardPlaceholder() {
-    Text(stringResource(R.string.tab_home_title), style = MaterialTheme.typography.headlineMedium)
-    RRCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(RRSpacing.Xl),
-            verticalArrangement = Arrangement.spacedBy(RRSpacing.Md),
-        ) {
-            Text(
-                stringResource(R.string.dashboard_net_worth_label),
-                style = MaterialTheme.typography.labelMedium,
-            )
-            // Deliberately empty: no fake financial figures ever render on a
-            // live surface (guardrail: no fake data in live financial
-            // surfaces). Track 3.8 binds the engine-derived value here.
-            Text(
-                stringResource(R.string.dashboard_awaits_first_account),
-                style = MaterialTheme.typography.bodyMedium,
-            )
         }
     }
 }

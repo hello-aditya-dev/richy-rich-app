@@ -101,4 +101,35 @@
     <string name="welcome_title">Your money.\nEvery entry.\nAccounted for.</string>
     <string name="welcome_base_currency_lede">One decision before we begin: the currency your book keeps its accounts in.</string>
     <string name="welcome_base_currency_note">You can add accounts in any currency later — this is only the base every total is expressed in. It can\'t change once your book has accounts.</string>
+
+    <!-- S-008 Sprint C: book surfaces -->
+    <string name="accounts_title">Accounts</string>
+    <string name="accounts_empty_title">No accounts yet</string>
+    <string name="accounts_empty_body">Add your first account - cash, bank, wallet or a credit card - and Richy Rich starts your books from its opening balance.</string>
+    <string name="entry_new_title">New entry</string>
+    <string name="entry_amount_hint">Enter the amount</string>
+    <string name="entry_note_label">Note (optional)</string>
+    <string name="entry_save">Save entry</string>
+    <string name="entry_no_accounts_yet">Add an account first - the pickers fill in as soon as your book has accounts.</string>
+    <string name="ledger_empty_title">Nothing here yet</string>
+    <string name="ledger_empty_body">Your entries will appear here in date order with running balances.</string>
+    <string name="dashboard_this_month">This month</string>
+    <string name="dashboard_income_label">Income</string>
+    <string name="dashboard_expenses_label">Expenses</string>
+    <string name="dashboard_assets_label">Assets</string>
+    <string name="dashboard_liabilities_label">Liabilities</string>
+    <string name="dashboard_recent">Recent entries</string>
+    <string name="txn_void">Void this entry</string>
+    <string name="txn_void_reason_hint">Reason (kept in the audit trail)</string>
+    <string name="first_account_title">Start your book</string>
+    <string name="first_account_lede">One account is enough to begin - cash in hand is a fine start. Its opening balance is recorded properly, so every total starts correct.</string>
+    <string name="first_account_name">Account name</string>
+    <string name="first_account_type">Account type</string>
+    <string name="first_account_type_asset">Asset - cash, bank, wallet</string>
+    <string name="first_account_type_liability">Liability - credit card, loan</string>
+    <string name="first_account_opening">Opening balance</string>
+    <string name="first_account_create">Create account</string>
+    <string name="first_account_default_name">Cash</string>
 </resources>
+
+
