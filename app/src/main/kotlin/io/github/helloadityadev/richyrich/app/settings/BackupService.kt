@@ -97,14 +97,16 @@ class BackupService(
     fun baseCurrency(): String = repo.setting(SettingsRepository.KEY_BASE_CURRENCY) ?: "INR"
 
     /**
-     * S-014: the whole book as a CSV v2 byte array (the export contract
-     * lives in app/book/CsvExport.kt; this is the service seam the
-     * Settings VM calls, on the same repository the backup uses).
+     * S-014/S-015: the whole book as a schema-v3 CSV export (the contract
+     * lives in app/book/CsvExport.kt + docs/features/CSV_EXPORT_CONTRACT.md;
+     * this is the service seam the Settings VM calls, on the same
+     * repository the backup uses). The result carries the LOGICAL
+     * data-record count — RFC-4180 quoted fields may contain CR/LF, so
+     * physical newline counts are wrong by construction (S-015 P0-B).
      */
-    fun csvExportBytes(): ByteArray =
+    fun csvExport(): io.github.helloadityadev.richyrich.app.book.CsvExport.Result =
         io.github.helloadityadev.richyrich.app.book.CsvExport
             .exportBook(repo)
-            .toByteArray(Charsets.UTF_8)
 
     fun counts(): BackupHeader.BackupCounts =
         BackupHeader.BackupCounts(

@@ -86,6 +86,9 @@
     <string name="data_restore_confirm_yes">Replace</string>
     <string name="data_restore_confirm_no">Cancel</string>
     <string name="data_csv_export">Export ledger as CSV</string>
+    <string name="ledger_csv_export_visible">Export view as CSV</string>
+    <string name="ledger_csv_working">Exporting…</string>
+    <string name="ledger_csv_done">CSV exported — %1$d rows, %2$d bytes.</string>
     <string name="data_csv_export_done">CSV exported — %1$d rows, %2$d bytes. Free forever: your data is never hostage.</string>
     <string name="data_integrity_check">Run integrity self-check</string>
     <string name="integrity_all_pass">All 8 checks passed — your book is consistent.</string>

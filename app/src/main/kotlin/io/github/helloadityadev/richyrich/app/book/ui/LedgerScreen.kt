@@ -29,6 +29,7 @@ import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
 import io.github.helloadityadev.richyrich.domain.model.Currencies
 import io.github.helloadityadev.richyrich.domain.model.Currency
 import io.github.helloadityadev.richyrich.domain.model.Money
+import kotlinx.coroutines.launch
 
 /**
  * The real ledger (S-008 Sprint C): chronological posting rows with
@@ -43,6 +44,8 @@ fun LedgerScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
+    val csvState by viewModel.csvExport.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val currency: Currency =
         runCatching { Currencies.forCode(state.baseCurrency) }.getOrNull() ?: Currencies.INR
     var selectedGuid by rememberSaveable { mutableStateOf<String?>(null) }
@@ -52,19 +55,90 @@ fun LedgerScreen(
     val ledgerRows = viewModel.filteredLedger(categoryFilter)
     val filterOptions = library.categoryAccountsForEntry(null).map { it.name }
 
+    // S-015 P0-C: filtered-view CSV export. The picker hands back a SAF
+    // document; the VM exports EXACTLY `ledgerRows` (the visible, filtered
+    // set — never a re-query), and the write itself runs in the composable's
+    // content resolver on Dispatchers.IO.
+    val csvScope = androidx.compose.runtime.rememberCoroutineScope()
+    val csvLauncher =
+        androidx.activity.compose.rememberLauncherForActivityResult(
+            contract =
+                androidx.activity.result.contract.ActivityResultContracts
+                    .CreateDocument("text/csv"),
+        ) { uri ->
+            if (uri != null) {
+                csvScope.launch {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        viewModel.exportVisibleCsv(ledgerRows) { bytes ->
+                            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                                out.write(bytes)
+                                out.flush()
+                            } != null
+                        }
+                    }
+                }
+            }
+        }
+
     androidx.compose.foundation.layout.Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = RRSpacing.Screen),
     ) {
-        androidx.compose.material3.FilterChip(
-            selected = categoryFilter != null,
-            onClick = { categoryFilter = if (categoryFilter == null) filterOptions.firstOrNull() else null },
-            label = {
-                Text(
-                    categoryFilter
-                        ?: stringResource(io.github.helloadityadev.richyrich.R.string.ledger_filter_category),
-                )
-            },
-        )
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement =
+                androidx.compose.foundation.layout.Arrangement
+                    .spacedBy(RRSpacing.Sm),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.FilterChip(
+                selected = categoryFilter != null,
+                onClick = { categoryFilter = if (categoryFilter == null) filterOptions.firstOrNull() else null },
+                label = {
+                    Text(
+                        categoryFilter
+                            ?: stringResource(io.github.helloadityadev.richyrich.R.string.ledger_filter_category),
+                    )
+                },
+            )
+            // S-015 P0-C: export the currently visible (filtered) rows.
+            androidx.compose.material3.AssistChip(
+                onClick = { csvLauncher.launch("richy-rich-ledger-filtered.csv") },
+                enabled = !csvState.busy,
+                label = {
+                    Text(
+                        if (csvState.busy) {
+                            stringResource(io.github.helloadityadev.richyrich.R.string.ledger_csv_working)
+                        } else {
+                            stringResource(io.github.helloadityadev.richyrich.R.string.ledger_csv_export_visible)
+                        },
+                    )
+                },
+            )
+        }
+        // Completion/error feedback (dismiss on tap; auto-stays until read).
+        if (csvState.done || csvState.error != null) {
+            Text(
+                text =
+                    csvState.error
+                        ?: stringResource(
+                            io.github.helloadityadev.richyrich.R.string.ledger_csv_done,
+                            csvState.rows,
+                            csvState.bytes,
+                        ),
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                    if (csvState.error != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = RRSpacing.Xs)
+                        .clickable { viewModel.dismissCsvSummary() },
+            )
+        }
         if (categoryFilter != null) {
             androidx.compose.foundation.layout.Row(
                 horizontalArrangement =

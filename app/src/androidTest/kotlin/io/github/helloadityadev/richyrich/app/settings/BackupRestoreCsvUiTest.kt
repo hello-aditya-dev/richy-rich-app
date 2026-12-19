@@ -101,7 +101,7 @@ class BackupRestoreCsvUiTest {
     @Test
     fun csvExportCarriesMetadataColumnsThroughTheServiceSeam() {
         val (_, backup) = build()
-        val csv = backup.csvExportBytes().toString(Charsets.UTF_8)
+        val csv = backup.csvExport().csv
         // The v2 contract header (docs/features/CSV_EXPORT_CONTRACT.md).
         check(csv.startsWith("date,txn_guid,txn_type,status,account,account_type,side,amount_minor,currency,"))
         check(csv.contains("UI Payee"))

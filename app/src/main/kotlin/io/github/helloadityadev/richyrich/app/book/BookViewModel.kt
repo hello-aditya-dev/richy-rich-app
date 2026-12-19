@@ -1,14 +1,18 @@
 package io.github.helloadityadev.richyrich.app.book
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.helloadityadev.richyrich.core.database.repo.JournalRepository
 import io.github.helloadityadev.richyrich.core.database.repo.LedgerRow
 import io.github.helloadityadev.richyrich.domain.model.AccountType
 import io.github.helloadityadev.richyrich.domain.model.TxnType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -247,6 +251,64 @@ class BookViewModel
             val rows = _state.value.ledger
             if (categoryName == null) return rows
             return rows.filter { it.accountName == categoryName }
+        }
+
+        // -- S-015 P0-C: filtered-ledger CSV export -------------------------
+
+        /** The filtered-export flow's UI state (mirrors Settings' DataState). */
+        data class CsvExportState(
+            val busy: Boolean = false,
+            /** Exact data-record count + byte size of the finished export. */
+            val rows: Int = 0,
+            val bytes: Int = 0,
+            val done: Boolean = false,
+            val error: String? = null,
+        )
+
+        private val _csvExport = MutableStateFlow(CsvExportState())
+        val csvExport: StateFlow<CsvExportState> = _csvExport.asStateFlow()
+
+        /**
+         * Builds the schema-v3 CSV for EXACTLY the supplied visible rows and
+         * hands it to [writeBytes] — the caller owns the actual storage
+         * (the composable supplies the SAF content-resolver write with its
+         * Context; the VM stays Context-free and testable on the JVM).
+         * The row set is the caller's current filtered view — this does NOT
+         * re-query or re-filter, so the export equals the view by
+         * construction. The summary reports the exporter's LOGICAL record
+         * count (S-015 P0-B), never a physical-newline count.
+         *
+         * @return false when [writeBytes] reports failure (nothing reported
+         *         as exported on a failed write).
+         */
+        fun exportVisibleCsv(
+            visibleRows: List<LedgerRow>,
+            writeBytes: (ByteArray) -> Boolean,
+        ) {
+            viewModelScope.launch {
+                _csvExport.value = CsvExportState(busy = true)
+                // Freeze the row set against UI mutation during the export.
+                val snapshot = visibleRows.toList()
+                val outcome =
+                    withContext(Dispatchers.Default) {
+                        runCatching {
+                            val export = CsvExport.exportRows(repo, snapshot)
+                            val bytes = export.csv.toByteArray(Charsets.UTF_8)
+                            if (writeBytes(bytes)) export.dataRowCount to bytes.size else null
+                        }.getOrNull()
+                    }
+                _csvExport.value =
+                    if (outcome == null) {
+                        CsvExportState(error = "CSV export failed — nothing was written.")
+                    } else {
+                        CsvExportState(rows = outcome.first, bytes = outcome.second, done = true)
+                    }
+            }
+        }
+
+        /** Dismisses the completion/error chip. */
+        fun dismissCsvSummary() {
+            _csvExport.value = CsvExportState()
         }
 
         /**

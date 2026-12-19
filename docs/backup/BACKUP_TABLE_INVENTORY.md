@@ -35,6 +35,11 @@
 
 ## Restore order (v1.1, one transaction)
 
+0. **`validateRestoreMetadata()` (S-015 P1-E)** — fail-closed pre-commit
+   validation: duplicate names, missing/self/cyclic parents, unresolvable
+   merge targets, tag/payee/link references outside the payload,
+   non-allowlisted settings keys, and control characters in names all
+   REJECT before the wipe. See ADR-0005.
 1. `wipeAllTables()` (posting guards off → wipe → guards on; txn_events, txn, txn_tag, tag, payee, account, currency, settings)
 2. Currencies (accounts reference them)
 3. Accounts — with `parent_id`, `subtype` (merge markers), `archived_at`, `sort_order`, `icon`, `color`; parents inserted before children

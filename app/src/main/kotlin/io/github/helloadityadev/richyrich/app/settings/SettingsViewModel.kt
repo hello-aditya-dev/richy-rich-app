@@ -102,12 +102,14 @@ class SettingsViewModel
         }
 
         /**
-         * S-014: CSV export of the whole book to the user-picked SAF
-         * location (schema v2 — docs/features/CSV_EXPORT_CONTRACT.md).
-         * Success reports the exact row count and byte size; a cancelled
-         * picker never reaches here, and a failed write reports failure
-         * (never false success — a truncated file must not be reported
-         * complete).
+         * S-014/S-015: CSV export of the whole book to the user-picked SAF
+         * location (schema v3 — docs/features/CSV_EXPORT_CONTRACT.md).
+         * Success reports the exact LOGICAL row count and byte size
+         * (S-015 P0-B: the count comes from the exporter's record count,
+         * never from physical newlines — quoted fields may contain CR/LF).
+         * A cancelled picker never reaches here, and a failed write
+         * reports failure (never false success — a truncated file must
+         * not be reported complete).
          */
         fun exportCsv(uri: Uri) {
             viewModelScope.launch {
@@ -115,20 +117,20 @@ class SettingsViewModel
                 val result =
                     withContext(Dispatchers.IO) {
                         runCatching {
-                            val bytes = backup.csvExportBytes()
+                            val export = backup.csvExport()
+                            val bytes = export.csv.toByteArray(Charsets.UTF_8)
                             val written = backup.writeToUri(uri, bytes)
-                            if (written) bytes else null
+                            if (written) export.dataRowCount to bytes.size else null
                         }.getOrNull()
                     }
                 _dataState.value =
                     if (result == null) {
                         _dataState.value.copy(busy = false, error = "CSV export failed — nothing was written.")
                     } else {
-                        // Data rows = CRLF-terminated lines minus the header line.
-                        val dataRows = result.toString(Charsets.UTF_8).count { it == '\n' } - 1
                         _dataState.value.copy(
                             busy = false,
-                            csvExportSummary = DataState.CsvExportSummary(rows = dataRows, bytes = result.size),
+                            csvExportSummary =
+                                DataState.CsvExportSummary(rows = result.first, bytes = result.second),
                         )
                     }
             }

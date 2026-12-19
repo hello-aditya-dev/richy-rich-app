@@ -4,13 +4,16 @@ import io.github.helloadityadev.richyrich.core.database.repo.JournalRepository
 import io.github.helloadityadev.richyrich.core.database.repo.LedgerRow
 
 /**
- * CSV export — the explicit S-014 contract (REPORTS_AND_EXPORTS.md: free
- * forever; a user's own records are never hostage). Full contract in
+ * CSV export — the explicit S-014/S-015 contract (REPORTS_AND_EXPORTS.md:
+ * free forever; a user's own records are never hostage). Full contract in
  * docs/features/CSV_EXPORT_CONTRACT.md (app repo).
  *
- * SCHEMA v2 (S-014): one row per POSTING (the journal truth — a split
+ * SCHEMA v3 (S-015): one row per POSTING (the journal truth — a split
  * entry contributes one row per line; nothing is aggregated away), with
- * the S-013 metadata attached at txn grain:
+ * txn metadata attached at txn grain — EXCEPT `category`, which is now
+ * POSTING-GRAIN (the S-014 v2 txn-grain category misstated multi-
+ * category splits: one category was repeated on every row, losing the
+ * other categories; S-015 P0-A).
  *
  *   1  date                ISO-8601 local date (YYYY-MM-DD)
  *   2  txn_guid            stable transaction identity (links a split's rows)
@@ -22,13 +25,22 @@ import io.github.helloadityadev.richyrich.core.database.repo.LedgerRow
  *   8  amount_minor        INTEGER minor units of `currency` (> 0; sign is `side`)
  *   9  currency            ISO-4217 code of the posting
  *  10  amount_base_minor   INTEGER minor units of the book's base currency
- *  11  category            the txn's income/expense category NAME if any
- *                          (posting-grain column, txn-grain value: the
- *                          category IS one of the entry's accounts, D-012)
+ *  11  category            POSTING-GRAIN (v3): this row's account name when
+ *                          that account is an income/expense account (the
+ *                          category IS an account, D-012); EMPTY on
+ *                          asset/liability/equity counterpart rows. A split
+ *                          therefore carries each line's own category; a
+ *                          plain transfer carries none; a single-category
+ *                          entry shows it on exactly the category's row.
+ *                          Historical merged names are preserved verbatim
+ *                          (ADR-0004 — the journal is never rewritten).
  *  12  payee               txn payee name or empty
- *  13  tags                txn tag names, `; `-joined (a tag can't contain
- *                          the separator: tags are single-line by input
- *                          rule), alphabetical, or empty
+ *  13  tags                txn tag names, joined by U+001F UNIT SEPARATOR
+ *                          (tags may contain commas, quotes and CR/LF —
+ *                          all RFC-4180-quoted; the join is unambiguous
+ *                          because the control character cannot be typed
+ *                          into a tag name — S-015 P1-D), alphabetical,
+ *                          or empty
  *  14  note                txn note or empty
  *  15  reverses            GUID of the txn this entry reverses, or empty
  *  16  running_balance_minor  the account's signed running position after
@@ -42,18 +54,38 @@ import io.github.helloadityadev.richyrich.core.database.repo.LedgerRow
  * floats, never locale-formatted (the contract is locale-independent by
  * construction). Empty means "absent" for every nullable text column.
  *
+ * S-015 P0-B: [exportBook]/[exportRows] return a [Result] carrying the
+ * LOGICAL data-record count (one per posting row) — never derive the
+ * count from physical newlines: quoted fields may legally contain CR/LF.
+ *
  * Filtered export: [exportRows] takes the exact row set the caller
  * filtered (the ledger's filter pipeline) — the export equals the view.
  */
 object CsvExport {
-    const val SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
+
+    /**
+     * The tag-name join separator (S-015 P1-D): U+001F UNIT SEPARATOR, a
+     * non-printing control character that cannot appear in a tag name
+     * (the repository rejects control characters in tag/category/payee
+     * names), so the join is unambiguous even when tag names contain
+     * commas, quotes or line breaks. Consumers split on this character.
+     */
+    const val TAG_SEPARATOR = ""
 
     private const val HEADER =
         "date,txn_guid,txn_type,status,account,account_type,side,amount_minor,currency," +
             "amount_base_minor,category,payee,tags,note,reverses,running_balance_minor"
 
+    /** A finished export: the CSV text and the LOGICAL data-record count. */
+    data class Result(
+        val csv: String,
+        /** Data records (posting rows), EXCLUDING the header — exact, not newline-derived. */
+        val dataRowCount: Int,
+    )
+
     /** The whole book's CSV (posting granularity = the journal truth). */
-    fun exportBook(repo: JournalRepository): String {
+    fun exportBook(repo: JournalRepository): Result {
         val rows: List<LedgerRow> = repo.ledger()
         return exportRows(repo, rows)
     }
@@ -61,26 +93,30 @@ object CsvExport {
     /**
      * The filtered export: exactly the supplied ledger rows (the caller's
      * filtered view), with txn metadata attached. Rows are emitted in the
-     * given order; the caller passes the ledger's own ordering.
+     * given order; the caller passes the ledger's own ordering. The
+     * returned [Result.dataRowCount] equals the supplied row count.
      */
     fun exportRows(
         repo: JournalRepository,
         rows: List<LedgerRow>,
-    ): String {
+    ): Result {
         // Txn-grain metadata: one lookup per distinct txn (payee, tags,
-        // note, reverses, category). Postings of one txn share them.
+        // note, reverses). Category is POSTING-grain (v3) and comes from
+        // the row's own account class below.
         val txnIds = rows.map { it.txnDbId }.distinct()
         val meta = HashMap<Long, StringArray>()
         txnIds.forEach { id ->
             val txn = repo.txnRowById(id)
             if (txn != null) {
                 val payee = repo.payeeNameForTxn(id) ?: ""
-                val tags = repo.tagsForTxn(id).joinToString("; ") { it.name }
-                val category =
-                    repo.categoryNameForTxn(id) ?: ""
+                val tags =
+                    repo
+                        .tagsForTxn(id)
+                        .map { it.name }
+                        .sorted()
+                        .joinToString(TAG_SEPARATOR)
                 meta[id] =
                     StringArray(
-                        category,
                         payee,
                         tags,
                         txn.note ?: "",
@@ -91,7 +127,13 @@ object CsvExport {
         val accountTypes = repo.accountTypesById()
         val sb = StringBuilder(HEADER).append("\r\n")
         rows.forEach { r ->
-            val m = meta[r.txnDbId] ?: StringArray("", "", "", "", "")
+            val m = meta[r.txnDbId] ?: StringArray("", "", "", "")
+            // P0-A (v3): the category column carries THIS posting's account
+            // name exactly when that account is a category account; money-
+            // place counterpart rows leave it empty. Every split category
+            // is therefore preserved, each on its own line.
+            val accountType = accountTypes[r.accountId] ?: ""
+            val category = if (accountType == "income" || accountType == "expense") r.accountName else ""
             sb
                 .append(
                     listOf(
@@ -100,12 +142,12 @@ object CsvExport {
                         r.txnType,
                         "posted",
                         r.accountName,
-                        accountTypes[r.accountId] ?: "",
+                        accountType,
                         r.side,
                         r.amountMinor.toString(),
                         r.currencyCode,
                         r.amountBaseMinor.toString(),
-                        m.category,
+                        category,
                         m.payee,
                         m.tags,
                         m.note,
@@ -114,7 +156,7 @@ object CsvExport {
                     ).joinToString(",") { field(it) },
                 ).append("\r\n")
         }
-        return sb.toString()
+        return Result(csv = sb.toString(), dataRowCount = rows.size)
     }
 
     /** RFC-4180: quote when a comma, quote or CR/LF appears; double quotes inside. */
@@ -127,7 +169,6 @@ object CsvExport {
 
     /** Txn-grain metadata columns attached to every posting of the entry. */
     private data class StringArray(
-        val category: String,
         val payee: String,
         val tags: String,
         val note: String,

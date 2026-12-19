@@ -334,8 +334,7 @@ class JournalRepository(
     // Payee get-or-create with Kotlin-side normalization (SQLite UNIQUE
     // is BINARY and NOCASE is ASCII-only — Unicode folding happens here).
     private fun resolveOrCreatePayee(raw: String): Long {
-        val name = normalizeName(raw)
-        require(name.isNotEmpty()) { "payee name is blank after normalization" }
+        val name = requireTypeNameSafe(raw, "payee")
         db.payeeQueries
             .selectPayeeByName(name)
             .executeAsOneOrNull()
@@ -353,7 +352,7 @@ class JournalRepository(
         rawNames: List<String>,
     ) {
         val seen = mutableMapOf<String, Long>()
-        rawNames.map(::normalizeName).filter { it.isNotEmpty() }.forEach { name ->
+        rawNames.map { requireTypeNameSafe(it, "tag") }.forEach { name ->
             val tagId =
                 seen[name.lowercase()]
                     ?: db.tagQueries
@@ -868,12 +867,181 @@ class JournalRepository(
     )
 
     /**
+     * S-015 P1-E: fail-closed pre-commit validation of payload v1.1
+     * metadata. Every malformed shape below REJECTS the restore (throws
+     * before the wipe) — nothing is silently rooted, dropped or flattened.
+     * Diagnostics are typed codes WITHOUT names/values: payload content may
+     * be hostile or private, and must never reach logs.
+     */
+    private fun validateRestoreMetadata(
+        journal: io.github.helloadityadev.richyrich.domain.engine.Journal,
+        metadata: BackupMetadata,
+    ) {
+        val accountNames =
+            journal.accounts.values
+                .map { it.name }
+                .toHashSet()
+
+        // Duplicate account names in the payload (ambiguous references).
+        if (accountNames.size != journal.accounts.size) {
+            throw IllegalArgumentException("restore rejected: duplicate account name in payload")
+        }
+        // Duplicate payee/tag directory entries.
+        if (metadata.payees.size != metadata.payees.toSet().size) {
+            throw IllegalArgumentException("restore rejected: duplicate payee name in payload")
+        }
+        if (metadata.tags.size != metadata.tags.toSet().size) {
+            throw IllegalArgumentException("restore rejected: duplicate tag name in payload")
+        }
+
+        // Per-account metadata: parent reference, self-parent, merge target.
+        metadata.accountMetadata.forEach { (name, m) ->
+            if (name !in accountNames) {
+                throw IllegalArgumentException(
+                    "restore rejected: account metadata references an account absent from the payload",
+                )
+            }
+            m.parentName?.let { parent ->
+                if (parent == name) {
+                    throw IllegalArgumentException("restore rejected: account is its own parent")
+                }
+                if (parent !in accountNames) {
+                    throw IllegalArgumentException("restore rejected: parent account absent from the payload")
+                }
+            }
+            m.subtype?.takeIf { it.startsWith(MERGE_SUBTYPE_PREFIX) }?.let { marker ->
+                val target = marker.removePrefix(MERGE_SUBTYPE_PREFIX)
+                if (target.isEmpty() || target == name) {
+                    throw IllegalArgumentException("restore rejected: merge marker target is empty or self")
+                }
+                val targetAccount =
+                    journal.accounts.values.firstOrNull { it.name == target }
+                        ?: throw IllegalArgumentException(
+                            "restore rejected: merge marker target absent from the payload",
+                        )
+                if (targetAccount.type.name.lowercase() != "income" &&
+                    targetAccount.type.name.lowercase() != "expense"
+                ) {
+                    throw IllegalArgumentException("restore rejected: merge marker target is not a category account")
+                }
+            }
+        }
+        // Parent cycles (the insertion loop can only stall on a cycle).
+        metadata.accountMetadata.forEach { (start, _) ->
+            var cursor: String? = start
+            var hops = 0
+            while (cursor != null) {
+                cursor = metadata.accountMetadata[cursor]?.parentName
+                if (cursor == start) {
+                    throw IllegalArgumentException("restore rejected: parent hierarchy contains a cycle")
+                }
+                if (++hops > accountNames.size + 1) break
+            }
+        }
+
+        // Txn-scoped references: every guid must exist; every payee/tag
+        // name must exist in its payload directory.
+        val guids = journal.txns.map { it.guid }.toHashSet()
+        if (guids.size != journal.txns.size) {
+            throw IllegalArgumentException("restore rejected: duplicate transaction guid in payload")
+        }
+        val payeeDirectory = metadata.payees.toHashSet()
+        val tagDirectory = metadata.tags.toHashSet()
+        metadata.txnPayees.forEach { (guid, payee) ->
+            if (guid !in
+                guids
+            ) {
+                throw IllegalArgumentException(
+                    "restore rejected: payee link references an unknown transaction guid",
+                )
+            }
+            if (payee !in
+                payeeDirectory
+            ) {
+                throw IllegalArgumentException(
+                    "restore rejected: payee link references a payee absent from the payload directory",
+                )
+            }
+        }
+        metadata.txnTags.forEach { (guid, names) ->
+            if (guid !in
+                guids
+            ) {
+                throw IllegalArgumentException(
+                    "restore rejected: tag assignment references an unknown transaction guid",
+                )
+            }
+            names.forEach { tag ->
+                if (tag !in
+                    tagDirectory
+                ) {
+                    throw IllegalArgumentException(
+                        "restore rejected: tag assignment references a tag absent from the payload vocabulary",
+                    )
+                }
+            }
+        }
+        // Journal-side link guids must resolve inside the payload itself.
+        journal.txns.forEach { t ->
+            t.reverses?.let {
+                if (it !in
+                    guids
+                ) {
+                    throw IllegalArgumentException(
+                        "restore rejected: reverses link references an unknown transaction guid",
+                    )
+                }
+            }
+            t.refunds?.let {
+                if (it !in
+                    guids
+                ) {
+                    throw IllegalArgumentException(
+                        "restore rejected: refunds link references an unknown transaction guid",
+                    )
+                }
+            }
+            t.supersedes?.let {
+                if (it !in
+                    guids
+                ) {
+                    throw IllegalArgumentException(
+                        "restore rejected: supersedes link references an unknown transaction guid",
+                    )
+                }
+            }
+        }
+
+        // Settings: only approved book-scoped prefixes may be restored —
+        // a crafted payload must never overwrite device-scoped state
+        // (app.*, onboarding.*, lock.*, theme…).
+        metadata.settings.forEach { (key, _) ->
+            if (!key.startsWith("book.") && !key.startsWith("recurring.v1.")) {
+                throw IllegalArgumentException("restore rejected: settings key outside the book-scoped allowlist")
+            }
+        }
+
+        // Name safety on every carried name (the same rule the live
+        // create/rename paths enforce — S-015 P1-D).
+        metadata.tags.forEach { requireTypeNameSafe(it, "tag") }
+        metadata.payees.forEach { requireTypeNameSafe(it, "payee") }
+        metadata.accountMetadata.forEach { (name, _) -> requireTypeNameSafe(name, "account") }
+    }
+
+    /**
      * ATOMIC restore with S-014 metadata (payload v1.1): one transaction
      * wipes and rebuilds every table — accounts WITH hierarchy/merge/
      * archive/sort metadata, txns WITH reverses/refunds/supersedes links
      * and payee links, the tag vocabulary and txn_tag joins, book-scoped
      * settings — then rebuilds the FTS index from the final state. Any
      * failure rolls back completely; the existing book is untouched.
+     *
+     * S-015 P1-E: [validateRestoreMetadata] runs FIRST, inside the same
+     * transaction — malformed metadata fails closed BEFORE the wipe, so a
+     * rejected restore cannot even transiently touch the current book.
+     * The S-014 permissive fallbacks (rooting an unresolvable parent,
+     * keeping an untranslatable merge marker, skipping unknown tag/payee
+     * references) are REMOVED: validation rejects those shapes up front.
      *
      * Restore order (parents before children; headers before links):
      * currencies → accounts(+metadata) → payees → tags → txn headers →
@@ -886,6 +1054,7 @@ class JournalRepository(
     ): Boolean =
         try {
             db.transactionWithResult {
+                validateRestoreMetadata(journal, metadata)
                 wipeAllTables()
                 // currencies first (accounts reference them).
                 journal.accounts.values.forEach { a ->
@@ -930,42 +1099,34 @@ class JournalRepository(
                             }
                         }
                     if (!progressed) {
-                        // A parent name that never appears as an account:
-                        // treat as root rather than fail the restore (the
-                        // payload's account list is the authority).
-                        val a = pending.removeAt(0)
-                        val m = metadataByName[a.name]
-                        val now = clock()
-                        db.accountQueries.insertAccount(
-                            name = a.name,
-                            type = a.type.name.lowercase(),
-                            subtype = m?.subtype,
-                            currency_code = a.currency,
-                            parent_id = null,
-                            icon = m?.icon,
-                            color = m?.color,
-                            sort_order = m?.sortOrder ?: 0L,
-                            created_at = now,
-                            updated_at = now,
-                        )
-                        accountsByName[a.name] = db.accountQueries.lastInsertRowId().executeAsOne()
+                        // P1-E: unreachable after validateRestoreMetadata
+                        // (every parentName resolves to a payload account
+                        // and cycles are rejected) — kept as a fail-closed
+                        // guard, never a silent re-rooting.
+                        return@transactionWithResult false
                     }
                     if (++guard > 10_000) return@transactionWithResult false
                 }
                 // archived_at + merge-marker translation AFTER the accounts
                 // exist (archive is an UPDATE; the payload's name-form
                 // marker resolves against the freshly allocated ids).
+                // P1-E: validation guarantees every marker target exists
+                // and is a category account, so translation must succeed —
+                // an untranslatable marker fails the restore rather than
+                // being kept in ambiguous name form.
                 metadataByName.forEach { (name, m) ->
-                    accountsByName[name]?.let { id ->
-                        if (m.archivedAt != null) {
-                            db.accountQueries.archiveAccount(m.archivedAt, clock(), id)
+                    val id =
+                        accountsByName[name]
+                            ?: throw IllegalArgumentException("restore failed: account vanished during restore")
+                    if (m.archivedAt != null) {
+                        db.accountQueries.archiveAccount(m.archivedAt, clock(), id)
+                    }
+                    if (m.subtype != null) {
+                        val marker = translateMergeMarkerFromPayload(m.subtype)
+                        if (marker == m.subtype && m.subtype.startsWith(MERGE_SUBTYPE_PREFIX)) {
+                            throw IllegalArgumentException("restore failed: merge marker target unresolvable")
                         }
-                        if (m.subtype != null) {
-                            val marker = translateMergeMarkerFromPayload(m.subtype)
-                            if (marker != m.subtype) {
-                                db.accountQueries.updateAccountSubtype(marker, clock(), id)
-                            }
-                        }
+                        db.accountQueries.updateAccountSubtype(marker, clock(), id)
                     }
                 }
                 // payee directory (before txn payee links).
@@ -1006,11 +1167,30 @@ class JournalRepository(
                         .executeAsList()
                         .associate { it.guid to it.id }
                 // link + payee backfill now that every guid has an id.
+                // P1-E: validation guarantees every referenced guid and
+                // payee name resolves; a miss here is a hard failure,
+                // never a silently dropped link (the S-014 defect class).
                 journal.txns.forEach { t ->
-                    val reversesId = t.reverses?.let { txnIdByGuid[it] }
-                    val refundsId = t.refunds?.let { txnIdByGuid[it] }
-                    val supersedesId = t.supersedes?.let { txnIdByGuid[it] }
-                    val payeeId = metadata.txnPayees[t.guid]?.let { payeeIds[it] }
+                    val reversesId =
+                        t.reverses?.let {
+                            txnIdByGuid[it]
+                                ?: throw IllegalArgumentException("restore failed: reverses guid unresolvable")
+                        }
+                    val refundsId =
+                        t.refunds?.let {
+                            txnIdByGuid[it]
+                                ?: throw IllegalArgumentException("restore failed: refunds guid unresolvable")
+                        }
+                    val supersedesId =
+                        t.supersedes?.let {
+                            txnIdByGuid[it]
+                                ?: throw IllegalArgumentException("restore failed: supersedes guid unresolvable")
+                        }
+                    val payeeId =
+                        metadata.txnPayees[t.guid]?.let {
+                            payeeIds[it]
+                                ?: throw IllegalArgumentException("restore failed: payee name unresolvable")
+                        }
                     if (reversesId != null || refundsId != null || supersedesId != null || payeeId != null) {
                         db.txnQueries.updateTxnLinks(
                             reverses_txn_id = reversesId,
@@ -1023,11 +1203,17 @@ class JournalRepository(
                         }
                     }
                 }
-                // txn_tag joins.
+                // txn_tag joins — P1-E: validation guarantees every guid and
+                // tag name resolves; a miss here is a hard failure, never a
+                // silent skip.
                 metadata.txnTags.forEach { (guid, names) ->
-                    val txnId = txnIdByGuid[guid] ?: return@forEach
+                    val txnId =
+                        txnIdByGuid[guid]
+                            ?: throw IllegalArgumentException("restore failed: unknown txn guid in tag metadata")
                     names.forEach { name ->
-                        val tagId = tagIds[name] ?: return@forEach
+                        val tagId =
+                            tagIds[name]
+                                ?: throw IllegalArgumentException("restore failed: unknown tag name in assignment")
                         db.tagQueries.insertTxnTagIfAbsent(txnId, tagId)
                     }
                 }
@@ -1186,8 +1372,7 @@ class JournalRepository(
         parentId: Long?,
         currencyCode: String,
     ): Long {
-        val clean = normalizeName(name)
-        if (clean.isEmpty()) throw CategoryRuleError("category name cannot be empty")
+        val clean = requireTypeNameSafe(name, "category")
         if (type != "income" && type != "expense") {
             throw CategoryRuleError("only income/expense categories are user-manageable")
         }
@@ -1227,8 +1412,7 @@ class JournalRepository(
         id: Long,
         newName: String,
     ) {
-        val clean = normalizeName(newName)
-        if (clean.isEmpty()) throw CategoryRuleError("category name cannot be empty")
+        val clean = requireTypeNameSafe(newName, "category")
         val row =
             db.accountQueries.selectAccountById(id).executeAsOneOrNull()
                 ?: throw CategoryRuleError("category does not exist")
@@ -1404,8 +1588,7 @@ class JournalRepository(
         tagId: Long,
         newName: String,
     ) {
-        val clean = normalizeName(newName)
-        if (clean.isEmpty()) throw CategoryRuleError("tag name cannot be empty")
+        val clean = requireTypeNameSafe(newName, "tag")
         db.tagQueries.selectTagById(tagId).executeAsOneOrNull()
             ?: throw CategoryRuleError("tag does not exist")
         db.tagQueries
@@ -1448,6 +1631,29 @@ class JournalRepository(
     }
 
     private fun normalizeName(raw: String): String = raw.trim().replace(Regex("\\s+"), " ")
+
+    /**
+     * S-015 P1-D: the single central validation boundary for tag/category/
+     * payee NAME data. Control characters (specifically U+001F UNIT
+     * SEPARATOR, the CSV `tags` join separator — but any C0/C1 control) are
+     * REJECTED rather than normalized: a name containing the join separator
+     * would make the exported `tags` field ambiguous, and silently stripping
+     * characters would silently rename the user's tag. Callers surface the
+     * typed error to the UI; the restore path validates the whole payload
+     * before committing (see `validateRestoreMetadata`).
+     */
+    private fun requireTypeNameSafe(
+        raw: String,
+        what: String,
+    ): String {
+        val clean = normalizeName(raw)
+        if (clean.isEmpty()) throw CategoryRuleError("$what name cannot be empty")
+        if (clean.any { it.code in 0x00..0x1F || it.code == 0x7F || it.code in 0x80..0x9F }) {
+            // No names/log content in the error — the value may be hostile input.
+            throw CategoryRuleError("$what name contains a control character (not allowed)")
+        }
+        return clean
+    }
 
     /**
      * The repository's canonical idempotency payload: an injective function

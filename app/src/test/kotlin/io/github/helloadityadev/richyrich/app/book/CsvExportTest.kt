@@ -16,17 +16,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * S-014 workstream B — the CSV export contract regression suite
- * (docs/features/CSV_EXPORT_CONTRACT.md, schema v2). Asserts the header
+ * S-014/S-015 — the CSV export contract regression suite
+ * (docs/features/CSV_EXPORT_CONTRACT.md, schema v3). Asserts the header
  * EXACTLY, the posting-grain row semantics for splits/transfers/
  * reversals, metadata columns (category incl. merged-fold history,
  * payee, tags), RFC-4180 escaping for hostile field content, filtered
  * export == filtered view, journal-derived value fidelity, and the 10k
  * performance bound (JVM timing; the device number is a separate gate).
  *
- * The pre-v2 behaviour (S-008's 9-column header, posting grain, RFC-4180
- * quoting, empty-book header-only) is captured as the v1→v2 migration
- * baseline in the contract doc; these tests pin v2.
+ * S-015 pins: per-posting category semantics (P0-A — every split
+ * category preserved, empty on counterpart rows), the logical
+ * data-record count (P0-B — LF/CRLF/quote-hostile notes), and the
+ * U+001F tag separator (P1-D).
  */
 class CsvExportTest {
     private lateinit var driver: JdbcSqliteDriver
@@ -140,13 +141,15 @@ class CsvExportTest {
 
     @Test
     fun `empty book exports exactly the v2 header and nothing else`() {
-        val csv = CsvExport.exportBook(repo)
-        assertEquals("$header\r\n", csv)
+        val export = CsvExport.exportBook(repo)
+        assertEquals("$header\r\n", export.csv)
+        // P0-B: the LOGICAL record count is exact — zero for an empty book.
+        assertEquals(0, export.dataRowCount)
     }
 
     @Test
     fun `header is exact - names order and count`() {
-        val csv = CsvExport.exportBook(repo)
+        val csv = CsvExport.exportBook(repo).csv
         assertEquals(header, csv.trim().lines().first())
         assertEquals(16, header.split(",").size)
     }
@@ -168,12 +171,16 @@ class CsvExportTest {
                 tags = listOf("salary", "monthly"),
             ),
         )
-        val rows = parse(CsvExport.exportBook(repo))
+        val rows = parse(CsvExport.exportBook(repo).csv)
         assertEquals(3, rows.size) // header + 2 postings
         val salaryRow = rows.first { it[4] == "Income:Salary" }
-        assertEquals("Income:Salary", salaryRow[10]) // category column
+        assertEquals("Income:Salary", salaryRow[10]) // category column (posting-grain, v3)
+        // v3: the asset counterpart row carries NO category.
+        val cashRow = rows.first { it[4] == "Assets:Cash" }
+        assertEquals("", cashRow[10])
         assertEquals("Acme Corp", salaryRow[11]) // payee
-        assertEquals("monthly; salary", salaryRow[12]) // tags alphabetical, `; `-joined
+        // P1-D (v3): tags join on U+001F UNIT SEPARATOR, alphabetical.
+        assertEquals("monthly${CsvExport.TAG_SEPARATOR}salary", salaryRow[12])
         assertEquals("January salary", salaryRow[13]) // note
         assertEquals("", salaryRow[14]) // reverses empty
         assertEquals("income", salaryRow[5]) // account_type
@@ -196,7 +203,7 @@ class CsvExportTest {
                 extraDebits = listOf("Coffee" to 10_000),
             ),
         )
-        val rows = parse(CsvExport.exportBook(repo))
+        val rows = parse(CsvExport.exportBook(repo).csv)
         assertEquals(4, rows.size) // header + 3 postings
         val dataRows = rows.drop(1)
         // Two category rows share the txn_guid; the credit row nets the total.
@@ -204,7 +211,12 @@ class CsvExportTest {
         assertEquals(1, dataRows.count { it[5] == "asset" })
         val credit = dataRows.first { it[6] == "credit" }
         assertEquals("51100", credit[7]) // 41100 + 10000 — the split sums exactly
+        // P0-A (v3): EVERY posting carries ITS OWN category — the split's
+        // two categories both survive, each on its own line, and the
+        // money-place counterpart row has none.
         assertEquals("Groceries", dataRows.first { it[4] == "Groceries" }[10])
+        assertEquals("Coffee", dataRows.first { it[4] == "Coffee" }[10])
+        assertEquals("", credit[10], "asset counterpart row must not carry a category")
         // The split's rows group by guid.
         assertEquals(1, dataRows.map { it[1] }.distinct().size)
     }
@@ -224,7 +236,7 @@ class CsvExportTest {
                 note = "ATM",
             ),
         )
-        val rows = parse(CsvExport.exportBook(repo)).drop(1)
+        val rows = parse(CsvExport.exportBook(repo).csv).drop(1)
         assertEquals(2, rows.size)
         assertTrue(rows.all { it[10].isEmpty() }, "no category on a transfer")
         assertTrue(rows.all { it[11].isEmpty() }, "no payee on a transfer")
@@ -262,7 +274,7 @@ class CsvExportTest {
             ),
             repo.accountIdsByName(),
         )
-        val rows = parse(CsvExport.exportBook(repo)).drop(1)
+        val rows = parse(CsvExport.exportBook(repo).csv).drop(1)
         val reversalRows = rows.filter { it[2] == "reversal" }
         assertEquals(2, reversalRows.size)
         assertTrue(reversalRows.all { it[14] == "t4" }, "reverses column carries the voided entry's guid")
@@ -286,7 +298,7 @@ class CsvExportTest {
             ),
         )
         repo.mergeCategory(dining, coffee)
-        val rows = parse(CsvExport.exportBook(repo)).drop(1)
+        val rows = parse(CsvExport.exportBook(repo).csv).drop(1)
         // ADR-0004: the journal is never rewritten — history keeps 'Dining'.
         val diningRow = rows.first { it[4] == "Dining" }
         assertEquals("Dining", diningRow[10])
@@ -310,17 +322,22 @@ class CsvExportTest {
                 tags = listOf("café, latte"),
             ),
         )
-        val csv = CsvExport.exportBook(repo)
+        val csv = CsvExport.exportBook(repo).csv
         val rows = parse(csv)
         assertEquals(3, rows.size) // the embedded CR/LF in the note must NOT split the row
         val payeeRow = rows.drop(1).first { it[11].isNotEmpty() }
         assertEquals("Café, Łódź", payeeRow[11])
+        // A tag containing a comma/quote stays one tag; the separator is
+        // the unambiguous U+001F, so the field splits back exactly.
         assertEquals("café, latte", payeeRow[12])
         assertEquals("note, with \"quotes\"\nand newline", payeeRow[13])
         assertEquals("Assets:Cash, \"main\"", payeeRow[4])
         // The raw file really contains RFC-4180 quoting.
         assertTrue(csv.contains("\"Café, Łódź\""))
         assertTrue(csv.contains("\"\"quotes\"\""))
+        // P0-B: the LOGICAL record count ignores newlines INSIDE quoted
+        // fields — 2 data rows here even though the note has an LF.
+        assertEquals(2, CsvExport.exportBook(repo).dataRowCount)
     }
 
     @Test
@@ -339,7 +356,7 @@ class CsvExportTest {
                 note = longNote,
             ),
         )
-        val rows = parse(CsvExport.exportBook(repo)).drop(1)
+        val rows = parse(CsvExport.exportBook(repo).csv).drop(1)
         assertEquals(longNote, rows[0][13])
         assertEquals("9000000000000", rows.first { it[6] == "debit" }[7])
     }
@@ -374,8 +391,10 @@ class CsvExportTest {
         )
         // The ledger's category filter (fold-aware display) picks Food's rows.
         val ledgerRows = repo.ledger().filter { it.accountName == "Food" }
-        val csv = CsvExport.exportRows(repo, ledgerRows)
-        val rows = parse(csv).drop(1)
+        val export = CsvExport.exportRows(repo, ledgerRows)
+        val rows = parse(export.csv).drop(1)
+        // P0-B: the filtered export's logical count == the visible row count.
+        assertEquals(ledgerRows.size, export.dataRowCount)
         assertEquals(ledgerRows.size, rows.size, "row count matches the filtered view")
         // The ledger's category filter matches the category's POSTING rows
         // (the same semantics as LedgerScreen's fold-aware filter).
@@ -400,7 +419,7 @@ class CsvExportTest {
                 amount = 3_333,
             ),
         )
-        val rows = parse(CsvExport.exportBook(repo)).drop(1)
+        val rows = parse(CsvExport.exportBook(repo).csv).drop(1)
         // Sum of exported debit rows for the expense account == categoryTotals.
         val exportedFoodDebits = rows.filter { it[4] == "Expenses:Food" && it[6] == "debit" }.sumOf { it[7].toLong() }
         val engineTotal = repo.categoryTotals("expense").values.sum()
@@ -437,7 +456,8 @@ class CsvExportTest {
             repo.post(t, ids, metadata)
         }
         val posted = System.nanoTime()
-        val csv = CsvExport.exportBook(repo)
+        val export = CsvExport.exportBook(repo)
+        val csv = export.csv
         val exported = System.nanoTime()
         val rows = csv.trim().lines().size
         // 10k entries × 2 postings + header.
@@ -445,5 +465,83 @@ class CsvExportTest {
         val exportMs = (exported - posted) / 1_000_000
         println("10k-entry export: $exportMs ms (JVM; device bound is a separate gate)")
         assertTrue(exportMs < 5_000, "10k export took ${exportMs}ms — over the 5s bound")
+    }
+
+    @Test
+    fun `multi-category split preserves every category under different posting orders`() {
+        book.addAccountWithOpeningBalance("Assets:Bank", AccountType.ASSET, "INR", 0L)
+        repo.addAccount("Food", "expense", null, "INR")
+        repo.addAccount("Transport", "expense", null, "INR")
+        repo.addAccount("Utilities", "expense", null, "INR")
+        // Arrangement 1: categories FIRST, counterpart last.
+        post(
+            Entry(
+                guid = "o1",
+                date = "2026-02-01",
+                type = TxnType.EXPENSE,
+                debit = "Food",
+                credit = "Assets:Bank",
+                amount = 1_000,
+                extraDebits = listOf("Transport" to 2_000, "Utilities" to 3_000),
+            ),
+        )
+        // Arrangement 2: a second money-place leg in the MIDDLE of the
+        // category lines (a transfer-like split component).
+        repo.addAccount("Assets:Cash", "asset", null, "INR")
+        post(
+            Entry(
+                guid = "o2",
+                date = "2026-02-02",
+                type = TxnType.EXPENSE,
+                debit = "Food",
+                credit = "Assets:Bank",
+                amount = 500,
+                extraDebits = listOf("Assets:Cash" to 600, "Transport" to 700),
+            ),
+        )
+        val export = CsvExport.exportBook(repo)
+        val rows = parse(export.csv).drop(1)
+        // Every category posting carries its own category; every asset
+        // posting carries none — regardless of order.
+        rows.forEach { r ->
+            val isCategoryRow = r[5] == "expense"
+            assertEquals(
+                isCategoryRow,
+                r[10].isNotEmpty(),
+                "row for ${r[4]}: category column must be filled exactly on category rows",
+            )
+            if (isCategoryRow) assertEquals(r[4], r[10], "category must equal this row's account")
+        }
+        // All four distinct categories of arrangement 1 survive.
+        val o1Categories = rows.filter { it[1] == "o1" && it[10].isNotEmpty() }.map { it[10] }.toSet()
+        assertEquals(setOf("Food", "Transport", "Utilities"), o1Categories)
+        // The logical count matches the posting count exactly (P0-B).
+        assertEquals(rows.size, export.dataRowCount)
+    }
+
+    @Test
+    fun `tag names with semicolons commas and quotes stay unambiguous`() {
+        repo.addAccount("Assets:Bank", "asset", null, "INR")
+        repo.addAccount("Expenses:Food", "expense", null, "INR")
+        // Two hostile tag names; a semicolon would have been ambiguous in v2.
+        post(
+            Entry(
+                guid = "tg1",
+                date = "2026-02-03",
+                type = TxnType.EXPENSE,
+                debit = "Expenses:Food",
+                credit = "Assets:Bank",
+                amount = 100,
+                tags = listOf("semi; colon", "tag, with comma"),
+            ),
+        )
+        val export = CsvExport.exportBook(repo)
+        val rows = parse(export.csv).drop(1)
+        // Splitting the parsed tags field on U+001F reproduces the exact set.
+        val tagField = rows.first { it[1] == "tg1" }[12]
+        val names = tagField.split(CsvExport.TAG_SEPARATOR).toSet()
+        assertEquals(setOf("semi; colon", "tag, with comma"), names)
+        // One entry = two posting rows (debit + credit) — the logical count.
+        assertEquals(2, export.dataRowCount)
     }
 }
