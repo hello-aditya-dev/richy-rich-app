@@ -150,6 +150,8 @@
     <string name="txn_detail_reversed_by">Reversed by</string>
     <string name="txn_detail_refund_of">Refund of</string>
     <string name="txn_already_voided">This entry is void; its reversal is in your history.</string>
+    <string name="txn_void_and_repost">Void &amp; repost</string>
+    <string name="txn_void_repost_confirm_title">Void this entry and repost a corrected copy?</string>
     <string name="txn_void_confirm_title">Void this entry?</string>
     <string name="txn_void_confirm_body">A reversal entry is posted that cancels this one. Your history keeps both, so the audit trail stays complete. Nothing is deleted.</string>
     <string name="txn_void_confirm_yes">Void entry</string>

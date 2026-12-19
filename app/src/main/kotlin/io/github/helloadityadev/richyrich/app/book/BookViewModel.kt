@@ -141,6 +141,13 @@ class BookViewModel
                 )
         }
 
+        /**
+         * S-016 (3.3 edit journey): the prefill for "void & repost".
+         * Pure read — nothing mutates until the user confirms the void
+         * AND saves the reposted entry.
+         */
+        fun draftForRepost(guid: String): BookService.RepostDraft? = book.entryForRepost(guid)
+
         fun voidEntry(
             guid: String,
             reason: String,

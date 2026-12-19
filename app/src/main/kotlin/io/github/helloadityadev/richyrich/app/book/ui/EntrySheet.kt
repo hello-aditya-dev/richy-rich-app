@@ -38,6 +38,7 @@ import io.github.helloadityadev.richyrich.core.designsystem.component.RRPrimaryB
 import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
 import io.github.helloadityadev.richyrich.domain.model.Currencies
 import io.github.helloadityadev.richyrich.domain.model.TxnType
+import kotlin.math.pow
 
 /**
  * The REAL entry flow (S-008 Sprint C): income/expense/transfer modes,
@@ -53,15 +54,19 @@ fun EntrySheet(
     library: io.github.helloadityadev.richyrich.app.book.CategoryLibraryViewModel,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** S-016: optional "void & repost" prefill (3.3 edit journey). */
+    prefill: BookService.RepostDraft? = null,
 ) {
     val state by viewModel.state.collectAsState()
-    var mode by rememberSaveable { mutableStateOf(TxnType.EXPENSE.name) }
-    var amountRaw by rememberSaveable { mutableStateOf("") }
-    var note by rememberSaveable { mutableStateOf("") }
-    var primary by rememberSaveable { mutableStateOf<String?>(null) }
-    var secondary by rememberSaveable { mutableStateOf<String?>(null) }
-    var payee by rememberSaveable { mutableStateOf("") }
-    var tagsRaw by rememberSaveable { mutableStateOf("") }
+    var mode by rememberSaveable { mutableStateOf(prefill?.txnType?.name ?: TxnType.EXPENSE.name) }
+    var amountRaw by rememberSaveable {
+        mutableStateOf(prefill?.amountMinor?.let { formatMinorForEdit(it, state.baseCurrency) } ?: "")
+    }
+    var note by rememberSaveable { mutableStateOf(prefill?.note ?: "") }
+    var primary by rememberSaveable { mutableStateOf<String?>(prefill?.primaryAccount) }
+    var secondary by rememberSaveable { mutableStateOf<String?>(prefill?.secondaryAccount) }
+    var payee by rememberSaveable { mutableStateOf(prefill?.payeeName ?: "") }
+    var tagsRaw by rememberSaveable { mutableStateOf(prefill?.tags?.joinToString(",") ?: "") }
 
     val base = state.baseCurrency
     val currency = runCatching { Currencies.forCode(base) }.getOrNull() ?: Currencies.INR
@@ -507,4 +512,26 @@ internal fun TagsField(
             )
         }
     }
+}
+
+/**
+ * S-016: renders minor units as a plain editable decimal string for the
+ * "void & repost" prefill (e.g. 41100 -> "411.00" for INR exponent 2).
+ * AmountParser parses it straight back; no locale formatting is applied.
+ */
+internal fun formatMinorForEdit(
+    minor: Long,
+    currencyCode: String,
+): String {
+    val currency =
+        runCatching {
+            io.github.helloadityadev.richyrich.domain.model.Currencies
+                .forCode(currencyCode)
+        }.getOrNull() ?: io.github.helloadityadev.richyrich.domain.model.Currencies.INR
+    val exp = currency.exponent
+    if (exp <= 0) return minor.toString()
+    val divisor = 10.0.pow(exp).toLong()
+    val whole = minor / divisor
+    val frac = (minor % divisor).toString().padStart(exp, '0')
+    return "$whole.$frac"
 }

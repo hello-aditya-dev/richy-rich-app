@@ -29,6 +29,7 @@ import io.github.helloadityadev.richyrich.core.designsystem.tokens.RRSpacing
 import io.github.helloadityadev.richyrich.domain.model.Currencies
 import io.github.helloadityadev.richyrich.domain.model.Currency
 import io.github.helloadityadev.richyrich.domain.model.Money
+import io.github.helloadityadev.richyrich.domain.model.TxnType
 import kotlinx.coroutines.launch
 
 /**
@@ -49,6 +50,9 @@ fun LedgerScreen(
     val currency: Currency =
         runCatching { Currencies.forCode(state.baseCurrency) }.getOrNull() ?: Currencies.INR
     var selectedGuid by rememberSaveable { mutableStateOf<String?>(null) }
+    // S-016 (3.3 edit journey): the void & repost prefill; non-null opens
+    // the EntrySheet pre-filled from the voided entry's shape.
+    var repostDraft by rememberSaveable { mutableStateOf<String?>(null) }
     // S-013: fold-aware category filter — the rows still come from the
     // journal; the filter only narrows the display.
     var categoryFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -208,6 +212,46 @@ fun LedgerScreen(
                 viewModel = viewModel,
                 guid = guid,
                 onDismiss = { selectedGuid = null },
+                // S-016: void posts first; then the prefilled repost sheet
+                // opens with the entry's own shape ready to correct. A null
+                // draft (multi-leg split) simply dismisses — the user
+                // re-enters it via the split sheet.
+                onVoidAndRepost = {
+                    val draft = viewModel.draftForRepost(guid)
+                    selectedGuid = null
+                    if (draft != null) {
+                        val tagList = draft.tags.joinToString(",")
+                        repostDraft =
+                            "${draft.txnType.name}|${draft.amountMinor}|${draft.primaryAccount}|" +
+                            "${draft.secondaryAccount}|${draft.note}|${draft.payeeName}|$tagList"
+                    }
+                },
+            )
+        }
+    }
+
+    // The repost sheet: parse the saved draft fields back into a
+    // RepostDraft (saveable state carries only strings across death).
+    repostDraft?.let { raw ->
+        val f = raw.split("|", limit = 7)
+        val draft =
+            io.github.helloadityadev.richyrich.app.book.BookService.RepostDraft(
+                txnType = TxnType.valueOf(f.getOrNull(0) ?: "EXPENSE"),
+                amountMinor = f.getOrNull(1)?.toLongOrNull() ?: 0L,
+                primaryAccount = f.getOrNull(2)?.takeIf { it.isNotEmpty() },
+                secondaryAccount = f.getOrNull(3)?.takeIf { it.isNotEmpty() },
+                note = f.getOrNull(4)?.takeIf { it.isNotEmpty() },
+                payeeName = f.getOrNull(5)?.takeIf { it.isNotEmpty() },
+                tags = f.getOrNull(6)?.split(",")?.filter { it.isNotEmpty() } ?: emptyList(),
+            )
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { repostDraft = null },
+        ) {
+            EntrySheet(
+                viewModel = viewModel,
+                library = library,
+                onDismiss = { repostDraft = null },
+                prefill = draft,
             )
         }
     }

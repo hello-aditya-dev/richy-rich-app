@@ -70,6 +70,90 @@ class BookService(
             )
     }
 
+    /**
+     * S-016 (3.3 edit journey): the prefill for "void & repost" — the
+     * source entry's shape translated into EntrySheet's field model.
+     * Derivation is journal-truth: mode/amount/accounts come from the
+     * postings themselves (debit/credit sides + account types), note and
+     * metadata from the txn row. Amount is the TOTAL of the debit side in
+     * minor units (single-leg entries: that posting's amount; balanced
+     * multi-leg splits are handled by SplitEntrySheet and are out of
+     * scope for the simple sheet's prefill — those still repost via
+     * manual split entry).
+     */
+    data class RepostDraft(
+        val txnType: io.github.helloadityadev.richyrich.domain.model.TxnType,
+        val amountMinor: Long,
+        val primaryAccount: String?,
+        val secondaryAccount: String?,
+        val note: String?,
+        val payeeName: String?,
+        val tags: List<String>,
+    )
+
+    /**
+     * S-016: builds the [RepostDraft] for an existing entry (the repost
+     * half of void+repost). Returns null when the guid is unknown or the
+     * entry is a multi-debit split (not expressible in the simple entry
+     * sheet — the UI then offers plain void, and the user re-enters via
+     * the split sheet). Never mutates anything.
+     */
+    fun entryForRepost(guid: String): RepostDraft? {
+        val txn = repo.postedTxnRows().firstOrNull { it.guid == guid } ?: return null
+        val postings = repo.postingsByTxn()[txn.id].orEmpty()
+        if (postings.isEmpty()) return null
+        val debits = postings.filter { it.side == "debit" }
+        val credits = postings.filter { it.side == "credit" }
+        if (debits.isEmpty() || credits.isEmpty()) return null
+        // The simple sheet handles single-debit shapes only (splits use
+        // their own sheet; a split's repost prefill is out of scope).
+        if (debits.size > 1) return null
+        val amountMinor = debits.sumOf { it.amountMinor }
+        val typesByName = repo.accountTypesById()
+
+        fun typeOf(name: String): String? = typesByName[repo.accountIdOrNull(name)]
+        val debitName = debits.first().accountName
+        val creditName = credits.first().accountName
+        val debitType = typeOf(debitName)
+        val creditType = typeOf(creditName)
+        // Map onto the sheet's primary/secondary convention (the
+        // EntryDraft contract: primary = money place ("Account" /
+        // transfer "From account" — the CREDITED side of a transfer),
+        // secondary = category, or the transfer "To account" — the
+        // DEBITED side; validateCategoryUse enforces the category side
+        // for income/expense):
+        //   EXPENSE: debit category, credit money place.
+        //   INCOME:  debit money place, credit income category.
+        //   TRANSFER: debit "To" (secondary), credit "From" (primary).
+        val (primary, secondary) =
+            when {
+                debitType == "expense" && creditType != "expense" -> creditName to debitName
+                creditType == "expense" && debitType != "expense" -> debitName to creditName
+                creditType == "income" && debitType != "income" -> debitName to creditName
+                debitType == "income" && creditType != "income" -> creditName to debitName
+                else -> creditName to debitName // transfer (both money places)
+            }
+        val txnId = repo.postedTxnRows().firstOrNull { it.guid == guid }?.id ?: return null
+        val payee = repo.payeeNameForTxn(txnId)
+        val tags = repo.tagsForTxn(txnId).map { it.name }.sorted()
+        val mode =
+            when (txn.txnType) {
+                "income" -> TxnType.INCOME
+                "transfer" -> TxnType.TRANSFER
+                "adjustment" -> TxnType.ADJUSTMENT
+                else -> TxnType.EXPENSE
+            }
+        return RepostDraft(
+            txnType = mode,
+            amountMinor = amountMinor,
+            primaryAccount = primary,
+            secondaryAccount = secondary,
+            note = txn.note,
+            payeeName = payee,
+            tags = tags,
+        )
+    }
+
     data class EntryDraft(
         val type: TxnType,
         val amountMinor: Long,

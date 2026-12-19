@@ -49,6 +49,14 @@ fun TxnDetailSheet(
     guid: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * S-016 (3.3 edit journey): "Void & repost". Called AFTER the void
+     * reversal posts successfully; the host opens a prefilled EntrySheet
+     * from the draft it receives (null = the entry is a multi-leg split,
+     * which the simple sheet cannot prefill — the host then just
+     * dismisses, leaving the user to re-enter via the split sheet).
+     */
+    onVoidAndRepost: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsState()
     val currency: Currency =
@@ -56,6 +64,8 @@ fun TxnDetailSheet(
     val detail = rememberDetail(viewModel = viewModel, guid = guid)
     var showVoidDialog by rememberSaveable { mutableStateOf(false) }
     var voidedNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    // S-016: whether the confirmed void is the first half of "void & repost".
+    var voidForRepost by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier =
@@ -154,11 +164,25 @@ fun TxnDetailSheet(
         voidedNotice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
 
         if (!d.isVoided) {
-            RRPrimaryButton(
-                text = stringResource(R.string.txn_void),
-                onClick = { showVoidDialog = true },
+            androidx.compose.foundation.layout.Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                horizontalArrangement = Arrangement.spacedBy(RRSpacing.Sm),
+            ) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { showVoidDialog = true },
+                    modifier = Modifier.weight(1f),
+                ) { Text(stringResource(R.string.txn_void)) }
+                if (onVoidAndRepost != null) {
+                    RRPrimaryButton(
+                        text = stringResource(R.string.txn_void_and_repost),
+                        onClick = {
+                            showVoidDialog = true
+                            voidForRepost = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         } else {
             Text(
                 stringResource(R.string.txn_already_voided),
@@ -171,12 +195,26 @@ fun TxnDetailSheet(
 
     if (showVoidDialog) {
         VoidConfirmDialog(
+            title =
+                if (voidForRepost) {
+                    stringResource(R.string.txn_void_repost_confirm_title)
+                } else {
+                    stringResource(R.string.txn_void_confirm_title)
+                },
             onConfirm = { reason ->
                 showVoidDialog = false
                 viewModel.voidEntry(guid, reason)
-                voidedNotice = "Reversal posted."
+                if (voidForRepost && onVoidAndRepost != null) {
+                    voidForRepost = false
+                    onVoidAndRepost()
+                } else {
+                    voidedNotice = "Reversal posted."
+                }
             },
-            onDismiss = { showVoidDialog = false },
+            onDismiss = {
+                showVoidDialog = false
+                voidForRepost = false
+            },
         )
     }
 }
@@ -199,11 +237,12 @@ private fun rememberDetail(
 private fun VoidConfirmDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    title: String,
 ) {
     var reason by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.txn_void_confirm_title)) },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(RRSpacing.Md)) {
                 Text(stringResource(R.string.txn_void_confirm_body))
