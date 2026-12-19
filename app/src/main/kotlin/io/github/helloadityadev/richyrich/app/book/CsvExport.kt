@@ -35,12 +35,12 @@ import io.github.helloadityadev.richyrich.core.database.repo.LedgerRow
  *                          Historical merged names are preserved verbatim
  *                          (ADR-0004 — the journal is never rewritten).
  *  12  payee               txn payee name or empty
- *  13  tags                txn tag names, joined by U+001F UNIT SEPARATOR
- *                          (tags may contain commas, quotes and CR/LF —
- *                          all RFC-4180-quoted; the join is unambiguous
- *                          because the control character cannot be typed
- *                          into a tag name — S-015 P1-D), alphabetical,
- *                          or empty
+ *  13  tags                txn tag names as a JSON array of strings
+ *                          (S-016: printable, RFC-4180 TEXTDATA-safe,
+ *                          unambiguous for any tag value — commas,
+ *                          quotes, semicolons, Unicode; round-trips via
+ *                          CsvExport.parseTags), alphabetical; empty
+ *                          field when the txn has no tags
  *  14  note                txn note or empty
  *  15  reverses            GUID of the txn this entry reverses, or empty
  *  16  running_balance_minor  the account's signed running position after
@@ -65,13 +65,37 @@ object CsvExport {
     const val SCHEMA_VERSION = 3
 
     /**
-     * The tag-name join separator (S-015 P1-D): U+001F UNIT SEPARATOR, a
-     * non-printing control character that cannot appear in a tag name
-     * (the repository rejects control characters in tag/category/payee
-     * names), so the join is unambiguous even when tag names contain
-     * commas, quotes or line breaks. Consumers split on this character.
+     * S-016: the `tags` field is a JSON array of tag names
+     * (`["food","caf\u00e9"]`), alphabetical. JSON replaced the S-015
+     * U+001F join after an RFC-4180 audit: raw control bytes are outside
+     * the `TEXTDATA` production (printable ASCII 0x20-0x21, 0x23-0x2B,
+     * 0x2D-0x7E only), so strict parsers reject such files and
+     * spreadsheet importers mangle the field. The JSON form is fully
+     * printable and unambiguous for ANY tag value -- commas, quotes,
+     * semicolons and Unicode round-trip exactly through [parseTags],
+     * with only ordinary RFC-4180 cell quoting on top. A txn with no
+     * tags exports an empty field.
      */
-    const val TAG_SEPARATOR = ""
+    private val TAGS_JSON_CODEC = kotlinx.serialization.json.Json { encodeDefaults = true }
+
+    /** Serializes (already-sorted) tag names into the JSON array cell value. */
+    internal fun tagsToJson(names: List<String>): String =
+        kotlinx.serialization.json
+            .JsonArray(
+                names.map { kotlinx.serialization.json.JsonPrimitive(it) },
+            ).toString()
+
+    /** The inverse of [tagsToJson]; a malformed or non-array field yields an empty list. */
+    internal fun parseTags(field: String): List<String> =
+        runCatching {
+            TAGS_JSON_CODEC
+                .parseToJsonElement(field)
+                .let { el ->
+                    (el as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
+                        (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.content
+                    }
+                }.orEmpty()
+        }.getOrDefault(emptyList())
 
     private const val HEADER =
         "date,txn_guid,txn_type,status,account,account_type,side,amount_minor,currency," +
@@ -109,12 +133,7 @@ object CsvExport {
             val txn = repo.txnRowById(id)
             if (txn != null) {
                 val payee = repo.payeeNameForTxn(id) ?: ""
-                val tags =
-                    repo
-                        .tagsForTxn(id)
-                        .map { it.name }
-                        .sorted()
-                        .joinToString(TAG_SEPARATOR)
+                val tags = tagsToJson(repo.tagsForTxn(id).map { it.name }.sorted())
                 meta[id] =
                     StringArray(
                         payee,

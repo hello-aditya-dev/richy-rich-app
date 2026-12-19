@@ -153,14 +153,16 @@ class FilteredCsvExportTest {
         }
 
     private suspend fun advanceUntilIdle() {
-        // viewModelScope uses Main (the test dispatcher, advanced by runTest);
-        // the export body switches to Dispatchers.Default — join it by
-        // yielding until the state stops changing, bounded for safety.
-        repeat(50) {
-            val before = vm.csvExport.value
-            kotlinx.coroutines.withTimeoutOrNull(1000) { kotlinx.coroutines.yield() }
+        // viewModelScope runs on Main (the test dispatcher); the export body
+        // switches to Dispatchers.Default, which runTest does not control.
+        // Wait for the state machine to reach a terminal value (done or
+        // error) — polling with real time bounds, since virtual time cannot
+        // advance a foreign dispatcher.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!vm.csvExport.value.done && vm.csvExport.value.error == null &&
+            System.currentTimeMillis() < deadline
+        ) {
             kotlinx.coroutines.delay(10)
-            if (vm.csvExport.value == before && (before.done || before.error != null || !before.busy)) return
         }
     }
 }

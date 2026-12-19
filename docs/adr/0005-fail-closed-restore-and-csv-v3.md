@@ -38,12 +38,16 @@ defects, all reproduced in source before any change:
      preserved on its own line; the column set/order/header are
      unchanged (behavioral change documented; the app reads no CSV, so
      no consumer migration exists — import stays D-CSVIMPORT-1).
-   - The `tags` join separator becomes **U+001F UNIT SEPARATOR**
-     (`CsvExport.TAG_SEPARATOR`); the repository now REJECTS control
-     characters in tag/category/payee names at a single central
-     validation seam (`requireTypeNameSafe`), so the join is
-     unambiguous by construction. Commas, quotes, semicolons and
-     Unicode remain valid names.
+   - The `tags` field becomes a **JSON array of strings**
+     (`CsvExport.tagsToJson`/`parseTags`). S-015 first shipped a
+     U+001F UNIT SEPARATOR join; the S-016 audit found the raw control
+     byte violates RFC-4180 `TEXTDATA` (strict parsers reject the file;
+     spreadsheet importers mangle the cell), so the JSON form — fully
+     printable, unambiguous for any tag value — replaced it before any
+     release. The repository still REJECTS control characters in
+     tag/category/payee names at a single central validation seam
+     (`requireTypeNameSafe`); commas, quotes, semicolons and Unicode
+     remain valid names.
    - The exporter returns `CsvExport.Result(csv, dataRowCount)` — the
      LOGICAL record count — and every summary (Settings and the ledger
      filtered export) reports that number, never a newline count.

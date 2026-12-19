@@ -1221,13 +1221,16 @@ class JournalRepository(
                 journal.txns.forEach { t ->
                     val txnId =
                         txnIdByGuid[t.guid]
-                            ?: throw IllegalArgumentException("restore failed: unknown txn ${t.guid}")
+                            // S-016 security scrub: no payload-derived value
+                            // (guids/names) in diagnostics — typed code only.
+                            ?: throw IllegalArgumentException("restore failed: unknown txn guid in postings")
                     t.postings.forEachIndexed { index, p ->
                         db.postingQueries.insertPosting(
                             txn_id = txnId,
                             account_id =
                                 accountsByName[p.account]
-                                    ?: throw IllegalArgumentException("restore failed: unknown account ${p.account}"),
+                                    // S-016 security scrub: typed code only.
+                                    ?: throw IllegalArgumentException("restore failed: unknown account in posting"),
                             side = p.side.name.lowercase(),
                             amount_minor = p.amountNative,
                             currency_code = p.currency,

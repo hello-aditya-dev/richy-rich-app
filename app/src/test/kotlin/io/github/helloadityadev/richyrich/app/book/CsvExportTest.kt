@@ -179,8 +179,10 @@ class CsvExportTest {
         val cashRow = rows.first { it[4] == "Assets:Cash" }
         assertEquals("", cashRow[10])
         assertEquals("Acme Corp", salaryRow[11]) // payee
-        // P1-D (v3): tags join on U+001F UNIT SEPARATOR, alphabetical.
-        assertEquals("monthly${CsvExport.TAG_SEPARATOR}salary", salaryRow[12])
+        // S-016 (v3): tags are a JSON array, alphabetical — printable and
+        // RFC-4180 TEXTDATA-safe (replaces the S-015 U+001F join).
+        assertEquals(CsvExport.tagsToJson(listOf("monthly", "salary")), salaryRow[12])
+        assertEquals(listOf("monthly", "salary"), CsvExport.parseTags(salaryRow[12]))
         assertEquals("January salary", salaryRow[13]) // note
         assertEquals("", salaryRow[14]) // reverses empty
         assertEquals("income", salaryRow[5]) // account_type
@@ -327,9 +329,10 @@ class CsvExportTest {
         assertEquals(3, rows.size) // the embedded CR/LF in the note must NOT split the row
         val payeeRow = rows.drop(1).first { it[11].isNotEmpty() }
         assertEquals("Café, Łódź", payeeRow[11])
-        // A tag containing a comma/quote stays one tag; the separator is
-        // the unambiguous U+001F, so the field splits back exactly.
-        assertEquals("café, latte", payeeRow[12])
+        // A tag containing a comma/quote stays one tag: the JSON array
+        // round-trips it exactly and the whole field is printable.
+        assertEquals(CsvExport.tagsToJson(listOf("café, latte")), payeeRow[12])
+        assertEquals(listOf("café, latte"), CsvExport.parseTags(payeeRow[12]))
         assertEquals("note, with \"quotes\"\nand newline", payeeRow[13])
         assertEquals("Assets:Cash, \"main\"", payeeRow[4])
         // The raw file really contains RFC-4180 quoting.
@@ -400,7 +403,7 @@ class CsvExportTest {
         // (the same semantics as LedgerScreen's fold-aware filter).
         assertEquals(listOf("Food"), rows.map { it[4] })
         assertEquals("A", rows.first { it[4] == "Food" }[11], "metadata present for matched rows")
-        assertEquals("t", rows.first { it[4] == "Food" }[12])
+        assertEquals(CsvExport.tagsToJson(listOf("t")), rows.first { it[4] == "Food" }[12])
         // And nothing else leaked in.
         assertTrue(rows.none { it[4] == "Rent" })
     }
@@ -537,10 +540,15 @@ class CsvExportTest {
         )
         val export = CsvExport.exportBook(repo)
         val rows = parse(export.csv).drop(1)
-        // Splitting the parsed tags field on U+001F reproduces the exact set.
+        // The JSON array round-trips the exact set — even with hostile
+        // names (semicolons, commas, quotes) — and is fully printable.
         val tagField = rows.first { it[1] == "tg1" }[12]
-        val names = tagField.split(CsvExport.TAG_SEPARATOR).toSet()
+        val names = CsvExport.parseTags(tagField).toSet()
         assertEquals(setOf("semi; colon", "tag, with comma"), names)
+        assertTrue(
+            tagField.all { it.code in 0x20..0x7E || it.code > 0x9F },
+            "tags field must be printable TEXTDATA-safe text",
+        )
         // One entry = two posting rows (debit + credit) — the logical count.
         assertEquals(2, export.dataRowCount)
     }

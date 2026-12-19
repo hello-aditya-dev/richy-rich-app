@@ -351,7 +351,9 @@ class BackupValidationFailClosedTest {
     @Test
     fun `control characters in payload names are rejected`() {
         val before = snapshotBook()
-        // U+001F smuggled into a tag name through a crafted payload.
+        // A control character (U+001F) smuggled into a tag name through a
+        // crafted payload — rejected by name safety regardless of the CSV
+        // encoding choice (S-016: tags are JSON in CSV now).
         assertFalse(
             restore(
                 validJournal(),
